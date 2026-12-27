@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "Jacob English",
+  "short_name": "JacobEng",
+  "description": "Mizo tawnga English zirna app — grammar lesson 30, thu thar, sentence patterns, leh interview questions 50.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#1B5E4B",
+  "background_color": "#F6F7F5",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/src/assets/images/app_icon_emblem_1798379709069.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

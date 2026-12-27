@@ -1,0 +1,6 @@
+{
+  "name": "Jacob English",
+  "description": "Mizo tawnga English zirna app — beginner tan nitin minute 15 chhunga grammar, thu thar, tawng zir, leh interview inbuatsaihna.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
