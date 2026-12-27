@@ -2,23 +2,46 @@
   "id": "/",
   "name": "Jacob English",
   "short_name": "JacobEng",
-  "description": "Mizo tawnga English zirna app — grammar lesson 30, thu thar, sentence patterns, leh interview questions 50.",
+  "description": "Mizo tawnga English zirna app — beginner tan nitin minute 15 chhunga grammar, thu thar 1000+, sentence patterns, live voice conversation, writing studio, leh interview inbuatsaihna.",
+  "lang": "en",
+  "dir": "ltr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "theme_color": "#1B5E4B",
   "background_color": "#F6F7F5",
+  "categories": ["education", "books"],
+  "prefer_related_applications": false,
   "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "/src/assets/images/app_icon_emblem_1798379709069.jpg",
-      "sizes": "512x512",
-      "type": "image/jpeg",
       "purpose": "any"
     }
   ]
