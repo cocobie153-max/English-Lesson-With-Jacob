@@ -51,7 +51,6 @@ export const DEFAULT_PROGRESS: UserProgress = {
   dailyReminderEnabled: false,
   levelResult: null,
   savedInterviews: [],
-  lifetimeUnlocked: false,
 };
 
 export function loadProgress(): UserProgress {
@@ -83,7 +82,6 @@ export function loadProgress(): UserProgress {
       todaySpeakingDone: isNewDay ? [] : parsed.todaySpeakingDone ?? [],
       streakCount: streakBroken ? 0 : parsed.streakCount ?? 0,
       savedInterviews: parsed.savedInterviews ?? [],
-      lifetimeUnlocked: Boolean(parsed.lifetimeUnlocked),
     };
   } catch {
     return DEFAULT_PROGRESS;
