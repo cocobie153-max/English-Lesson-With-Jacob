@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   XCircle,
   AlertTriangle,
+  Lock,
   RotateCcw,
 } from "lucide-react";
 import { GRAMMAR_LESSONS } from "../data/grammarData";
@@ -18,6 +19,8 @@ import { MistakeNotebookView } from "./MistakeNotebookView";
 
 interface GrammarViewProps {
   progress: UserProgress;
+  isUnlocked: boolean;
+  onRequireUnlock: () => void;
   initialSubTab?: string;
   selectedLessonId: number | null;
   onSelectLesson: (id: number | null) => void;
@@ -39,6 +42,8 @@ interface GrammarViewProps {
 
 export function GrammarView({
   progress,
+  isUnlocked,
+  onRequireUnlock,
   initialSubTab,
   selectedLessonId,
   onSelectLesson,
@@ -50,7 +55,11 @@ export function GrammarView({
 }: GrammarViewProps) {
   const [levelFilter, setLevelFilter] = useState<"All" | "Easy" | "Medium" | "Advanced">("All");
   const [viewMode, setViewMode] = useState<"lessons" | "svo" | "pos" | "mistakes" | "exam">(
-    initialSubTab === "mistakes" || initialSubTab === "exam" || initialSubTab === "svo" || initialSubTab === "pos"
+    isUnlocked &&
+      (initialSubTab === "mistakes" ||
+        initialSubTab === "exam" ||
+        initialSubTab === "svo" ||
+        initialSubTab === "pos")
       ? initialSubTab
       : "lessons"
   );
@@ -98,7 +107,7 @@ export function GrammarView({
     ? allLessons.find((l) => l.id === selectedLessonId) || null
     : null;
 
-  if (activeLesson) {
+  if (activeLesson && (isUnlocked || activeLesson.id === 1)) {
     return (
       <LessonDetail
         lesson={activeLesson}
@@ -110,6 +119,10 @@ export function GrammarView({
           const curIdx = allLessons.findIndex((l) => l.id === activeLesson.id);
           const next = curIdx >= 0 ? allLessons[curIdx + 1] : null;
           if (next) {
+            if (!isUnlocked && next.id !== 1) {
+              onRequireUnlock();
+              return;
+            }
             onSelectLesson(next.id);
             window.scrollTo({ top: 0, behavior: "smooth" });
           } else {
@@ -154,39 +167,43 @@ export function GrammarView({
         </button>
         <button
           type="button"
-          onClick={() => setViewMode("pos")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => (isUnlocked ? setViewMode("pos") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             viewMode === "pos" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Parts of Speech (8)
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>Parts of Speech (8)</span>
         </button>
         <button
           type="button"
-          onClick={() => setViewMode("svo")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => (isUnlocked ? setViewMode("svo") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             viewMode === "svo" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          S + V + O Lab
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>S + V + O Lab</span>
         </button>
         <button
           type="button"
-          onClick={() => setViewMode("mistakes")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+          onClick={() => (isUnlocked ? setViewMode("mistakes") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 tabular-nums inline-flex items-center gap-1.5 ${
             viewMode === "mistakes" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Mistakes ({progress.mistakes.filter((m) => !m.mastered).length})
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>Mistakes ({progress.mistakes.filter((m) => !m.mastered).length})</span>
         </button>
         <button
           type="button"
-          onClick={() => setViewMode("exam")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => (isUnlocked ? setViewMode("exam") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             viewMode === "exam" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Exam Mode
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>Exam Mode</span>
         </button>
       </div>
 
@@ -206,20 +223,36 @@ export function GrammarView({
 
       {viewMode === "lessons" && (
         <>
-          <AIGeneratePanel
-            title="AI Generate Grammar Lesson"
-            description="Need a topic not listed or a different level? Generate a full lesson & quiz"
-            placeholder="e.g. Present Perfect, Active vs Passive, Conditionals, Modal verbs..."
-            suggestions={["Present Perfect", "Prepositions (in/on/at)", "Conditionals (If)", "Reported Speech"]}
-            quantityOptions={[5, 8, 10]}
-            defaultQuantity={5}
-            quantityLabel="Quiz Qs"
-            loading={lessonGenLoading}
-            error={lessonGenError}
-            hasGenerated={aiLessons.length > 0}
-            onGenerate={handleGenerateLesson}
-            onClear={() => setAiLessons([])}
-          />
+          {isUnlocked ? (
+            <AIGeneratePanel
+              title="AI Generate Grammar Lesson"
+              description="Need a topic not listed or a different level? Generate a full lesson & quiz"
+              placeholder="e.g. Present Perfect, Active vs Passive, Conditionals, Modal verbs..."
+              suggestions={["Present Perfect", "Prepositions (in/on/at)", "Conditionals (If)", "Reported Speech"]}
+              quantityOptions={[5, 8, 10]}
+              defaultQuantity={5}
+              quantityLabel="Quiz Qs"
+              loading={lessonGenLoading}
+              error={lessonGenError}
+              hasGenerated={aiLessons.length > 0}
+              onGenerate={handleGenerateLesson}
+              onClear={() => setAiLessons([])}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={onRequireUnlock}
+              className="w-full rounded-2xl bg-[#E8F2EE] border border-[#CFE1D9] px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer hover:border-[#1B5E4B] transition"
+            >
+              <span className="text-sm font-semibold text-[#14493A] inline-flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>Free preview: Lesson 1 only. Unlock Lessons 2–30, AI &amp; Labs for ₹50.</span>
+              </span>
+              <span className="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#1B5E4B] text-white whitespace-nowrap shrink-0">
+                Unlock
+              </span>
+            </button>
+          )}
 
           {/* Interactive Filter Tabs */}
           <div className="flex items-center gap-1.5 p-1 bg-[#EEF1EC] rounded-2xl w-fit max-w-full overflow-x-auto no-scrollbar">
@@ -250,6 +283,7 @@ export function GrammarView({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {filtered.map((lesson) => {
           const isAiLesson = lesson.id >= 1000;
+          const locked = !isUnlocked && lesson.id !== 1;
           const done = progress.completedLessons.includes(lesson.id);
           const score = progress.quizScores[lesson.id];
           return (
@@ -257,22 +291,36 @@ export function GrammarView({
               key={lesson.id}
               type="button"
               onClick={() => {
+                if (locked) {
+                  onRequireUnlock();
+                  return;
+                }
                 onSelectLesson(lesson.id);
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}
-              className="group rounded-2xl bg-white border border-[#DFE4DE] p-5 text-left hover:border-[#1B5E4B]/50 transition cursor-pointer flex flex-col justify-between min-h-[132px]"
+              className={`group rounded-2xl border p-5 text-left transition cursor-pointer flex flex-col justify-between min-h-[132px] ${
+                locked
+                  ? "bg-[#F6F7F5] border-[#DFE4DE] opacity-85 hover:border-[#1B5E4B]/50"
+                  : "bg-white border-[#DFE4DE] hover:border-[#1B5E4B]/50"
+              }`}
             >
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs text-[#6C7B75] mb-2 tabular-nums">
                   <span>
                     {isAiLesson ? "AI Lesson" : `Lesson ${lesson.id}`} · {lesson.level}
+                    {!isUnlocked && lesson.id === 1 ? " · Free" : ""}
                   </span>
-                  {done && (
+                  {locked ? (
+                    <span className="inline-flex items-center gap-1 text-[#6C7B75] font-semibold">
+                      <Lock className="w-3.5 h-3.5" />
+                      ₹50
+                    </span>
+                  ) : done ? (
                     <span className="inline-flex items-center gap-1 text-[#1B5E4B] font-semibold">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {score !== undefined ? `${score}/10` : "Done"}
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <h2 className="text-base font-semibold text-[#14211D] group-hover:text-[#1B5E4B] transition-colors">
                   {lesson.title}

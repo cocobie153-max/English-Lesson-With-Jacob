@@ -188,6 +188,7 @@ export interface UserProgress {
   dailyReminderEnabled: boolean;
   levelResult: { score: number; total: number; labelMz: string; recommendedLesson: number } | null;
   savedInterviews: CustomInterview[];
+  lifetimeUnlocked?: boolean;
 }
 
 export interface CustomInterviewQuestion {

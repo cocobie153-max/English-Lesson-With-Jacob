@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search, CheckCircle2, CalendarClock, Loader2 } from "lucide-react";
+import { Search, CheckCircle2, CalendarClock, Loader2, Lock } from "lucide-react";
 import { ALL_DICTIONARY, DAILY_WORDS } from "../data/wordsData";
 import type { DailyWord, DictionaryEntry, UserProgress } from "../types";
 import { generateAIContent } from "../utils/aiGenerate";
@@ -13,6 +13,8 @@ import { VoicePracticeBox } from "./VoicePracticeBox";
 
 interface WordsViewProps {
   progress: UserProgress;
+  isUnlocked: boolean;
+  onRequireUnlock: () => void;
   initialSubTab?: string;
   onScheduleWord: (wordId: string, intervalDays: number) => void;
   onToggleEssentialWord: (word: string) => void;
@@ -20,22 +22,25 @@ interface WordsViewProps {
 
 export function WordsView({
   progress,
+  isUnlocked,
+  onRequireUnlock,
   initialSubTab,
   onScheduleWord,
   onToggleEssentialWord,
 }: WordsViewProps) {
   const [tab, setTab] = useState<"today" | "review" | "essential" | "camera" | "all" | "dictionary">(
-    initialSubTab === "dictionary" ||
-      initialSubTab === "review" ||
-      initialSubTab === "all" ||
-      initialSubTab === "essential" ||
-      initialSubTab === "camera"
+    isUnlocked &&
+      (initialSubTab === "dictionary" ||
+        initialSubTab === "review" ||
+        initialSubTab === "all" ||
+        initialSubTab === "essential" ||
+        initialSubTab === "camera")
       ? initialSubTab
       : "today"
   );
 
   const learnedCount = Object.values(progress.wordReviews).filter((w) => w.learned).length;
-  const recommendedDay = Math.min(12, Math.floor(learnedCount / 5) + 1);
+  const recommendedDay = isUnlocked ? Math.min(12, Math.floor(learnedCount / 5) + 1) : 1;
   const [selectedDay, setSelectedDay] = useState(recommendedDay);
 
   // Dictionary state
@@ -161,48 +166,53 @@ export function WordsView({
         </button>
         <button
           type="button"
-          onClick={() => setTab("review")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+          onClick={() => (isUnlocked ? setTab("review") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 tabular-nums inline-flex items-center gap-1.5 ${
             tab === "review" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Review ({dueWords.length})
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>Review ({dueWords.length})</span>
         </button>
         <button
           type="button"
-          onClick={() => setTab("essential")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => (isUnlocked ? setTab("essential") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             tab === "essential" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          1000 Words
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>1000 Words</span>
         </button>
         <button
           type="button"
-          onClick={() => setTab("camera")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => (isUnlocked ? setTab("camera") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             tab === "camera" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Camera Translate
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>Camera Translate</span>
         </button>
         <button
           type="button"
-          onClick={() => setTab("all")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => (isUnlocked ? setTab("all") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             tab === "all" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          All (60)
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>All (60)</span>
         </button>
         <button
           type="button"
-          onClick={() => setTab("dictionary")}
-          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => (isUnlocked ? setTab("dictionary") : onRequireUnlock())}
+          className={`px-4 min-h-[42px] rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             tab === "dictionary" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Dictionary
+          {!isUnlocked && <Lock className="w-3.5 h-3.5 text-[#6C7B75]" />}
+          <span>Dictionary</span>
         </button>
       </div>
 
@@ -216,20 +226,36 @@ export function WordsView({
 
       {tab === "today" && (
         <div className="space-y-4">
-          <AIGeneratePanel
-            title="AI Generate Vocabulary"
-            description="Generate fresh English words with Mizo meaning, pronunciation & examples"
-            placeholder="e.g. Office work, hospital, cooking, job interview, feelings..."
-            suggestions={["Job Interview", "College Life", "Hospital / Health", "Travel"]}
-            quantityOptions={[3, 5, 8, 10]}
-            defaultQuantity={5}
-            quantityLabel="Words"
-            loading={vocabGenLoading}
-            error={vocabGenError}
-            hasGenerated={aiWords.length > 0}
-            onGenerate={handleGenerateVocab}
-            onClear={() => setAiWords([])}
-          />
+          {isUnlocked ? (
+            <AIGeneratePanel
+              title="AI Generate Vocabulary"
+              description="Generate fresh English words with Mizo meaning, pronunciation & examples"
+              placeholder="e.g. Office work, hospital, cooking, job interview, feelings..."
+              suggestions={["Job Interview", "College Life", "Hospital / Health", "Travel"]}
+              quantityOptions={[3, 5, 8, 10]}
+              defaultQuantity={5}
+              quantityLabel="Words"
+              loading={vocabGenLoading}
+              error={vocabGenError}
+              hasGenerated={aiWords.length > 0}
+              onGenerate={handleGenerateVocab}
+              onClear={() => setAiWords([])}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={onRequireUnlock}
+              className="w-full rounded-2xl bg-[#E8F2EE] border border-[#CFE1D9] px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer hover:border-[#1B5E4B] transition"
+            >
+              <span className="text-sm font-semibold text-[#14493A] inline-flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>Free preview: First 5 Daily Words (Day 1). Unlock all 1000+ words for ₹50.</span>
+              </span>
+              <span className="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#1B5E4B] text-white whitespace-nowrap shrink-0">
+                Unlock
+              </span>
+            </button>
+          )}
 
           {aiWords.length > 0 && (
             <div className="space-y-3">
@@ -253,6 +279,7 @@ export function WordsView({
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
             {Array.from({ length: 12 }, (_, idx) => idx + 1).map((d) => {
               const active = selectedDay === d;
+              const lockedDay = !isUnlocked && d > 1;
               const doneInDay = DAILY_WORDS.filter(
                 (w) => w.day === d && progress.wordReviews[w.id]?.learned
               ).length;
@@ -260,14 +287,17 @@ export function WordsView({
                 <button
                   key={d}
                   type="button"
-                  onClick={() => setSelectedDay(d)}
-                  className={`min-h-[44px] px-3.5 rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 tabular-nums border ${
+                  onClick={() => (lockedDay ? onRequireUnlock() : setSelectedDay(d))}
+                  className={`min-h-[44px] px-3.5 rounded-xl text-sm font-medium transition cursor-pointer whitespace-nowrap shrink-0 tabular-nums border inline-flex items-center gap-1 ${
                     active
                       ? "bg-[#1B5E4B] border-[#1B5E4B] text-white"
+                      : lockedDay
+                      ? "bg-[#F6F7F5] border-[#DFE4DE] text-[#7A8882]"
                       : "bg-white border-[#DFE4DE] text-[#35443E] hover:bg-[#E8F2EE]"
                   }`}
                 >
-                  Day {d} {doneInDay === 5 ? "✓" : ""}
+                  {lockedDay && <Lock className="w-3 h-3" />}
+                  <span>Day {d} {doneInDay === 5 ? "✓" : ""}</span>
                 </button>
               );
             })}

@@ -4,6 +4,7 @@ import {
   Briefcase,
   Home,
   Languages,
+  Lock,
   Mic,
   PenLine,
 } from "lucide-react";
@@ -12,6 +13,12 @@ import { HomeView } from "./components/HomeView";
 import { InterviewView } from "./components/InterviewView";
 import { LevelTestModal } from "./components/LevelTestModal";
 import { SpeakView } from "./components/SpeakView";
+import { UnlockModal } from "./components/UnlockModal";
+import {
+  WelcomeLoginScreen,
+  loadRegisteredUser,
+  type RegisteredUser,
+} from "./components/WelcomeLoginScreen";
 import { WordsView } from "./components/WordsView";
 import { WritingStudioView } from "./components/WritingStudioView";
 import { GRAMMAR_LESSONS } from "./data/grammarData";
@@ -48,9 +55,14 @@ export default function App() {
   const [subTabHint, setSubTabHint] = useState<string | undefined>(undefined);
   const [subTabKey, setSubTabKey] = useState(0);
   const [selectedLessonId, setSelectedLessonId] = useState<number | null>(null);
+  const [registeredUser, setRegisteredUser] = useState<RegisteredUser | null>(() =>
+    loadRegisteredUser()
+  );
   const [showLevelTest, setShowLevelTest] = useState(false);
+  const [showUnlock, setShowUnlock] = useState(false);
   const [progress, setProgress] = useState<UserProgress>(() => loadProgress());
   const isOnline = useOnlineStatus();
+  const isUnlocked = Boolean(progress.lifetimeUnlocked);
 
   useEffect(() => {
     saveProgress(progress);
@@ -83,6 +95,27 @@ export default function App() {
   }, [progress.dailyReminderEnabled, progress.dailyReminderTime]);
 
   const handleNavigate = (tab: AppTab, subTab?: string) => {
+    if (!isUnlocked) {
+      if (tab === "speak" || tab === "write" || tab === "interview") {
+        setShowUnlock(true);
+        return;
+      }
+      if (
+        tab === "grammar" &&
+        (subTab === "mistakes" || subTab === "exam" || subTab === "svo" || subTab === "pos")
+      ) {
+        setShowUnlock(true);
+        return;
+      }
+      if (
+        tab === "words" &&
+        subTab &&
+        subTab !== "today"
+      ) {
+        setShowUnlock(true);
+        return;
+      }
+    }
     setActiveTab(tab);
     setSubTabHint(subTab);
     setSubTabKey((k) => k + 1);
@@ -93,6 +126,10 @@ export default function App() {
   };
 
   const handleOpenLesson = (lessonId: number) => {
+    if (!isUnlocked && lessonId !== 1) {
+      setShowUnlock(true);
+      return;
+    }
     setSelectedLessonId(lessonId);
     setActiveTab("grammar");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -346,8 +383,16 @@ export default function App() {
     setProgress((prev) => ({ ...prev, levelResult: result }));
   };
 
+  const handleUnlockLifetime = () => {
+    setProgress((prev) => ({ ...prev, lifetimeUnlocked: true }));
+  };
+
   const nextLessonId =
     GRAMMAR_LESSONS.find((l) => !progress.completedLessons.includes(l.id))?.id ?? 1;
+
+  if (!registeredUser) {
+    return <WelcomeLoginScreen onComplete={(user) => setRegisteredUser(user)} />;
+  }
 
   return (
     <div className="min-h-screen bg-[#F6F7F5] text-[#14211D] flex flex-col">
@@ -370,18 +415,22 @@ export default function App() {
           >
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
+              const locked =
+                !isUnlocked &&
+                (item.id === "speak" || item.id === "write" || item.id === "interview");
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleNavigate(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition cursor-pointer border-b-2 ${
+                  className={`py-1 whitespace-nowrap shrink-0 transition cursor-pointer border-b-2 inline-flex items-center gap-1 ${
                     active
                       ? "text-[#1B5E4B] border-[#1B5E4B] font-semibold"
                       : "border-transparent hover:text-[#14211D]"
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {locked && <Lock className="w-3 h-3 text-[#7A8882]" />}
                 </button>
               );
             })}
@@ -390,14 +439,24 @@ export default function App() {
           {/* Zone 3: Single primary action */}
           <button
             type="button"
-            onClick={() =>
-              activeTab === "home"
-                ? handleOpenLesson(nextLessonId)
-                : setShowLevelTest(true)
-            }
+            onClick={() => {
+              if (!isUnlocked) {
+                setShowUnlock(true);
+                return;
+              }
+              if (activeTab === "home") {
+                handleOpenLesson(nextLessonId);
+              } else {
+                setShowLevelTest(true);
+              }
+            }}
             className="min-h-[38px] md:min-h-[42px] px-4 rounded-xl bg-[#1B5E4B] text-white text-xs md:text-sm font-semibold hover:bg-[#14493A] active:scale-[0.98] transition cursor-pointer whitespace-nowrap shrink-0"
           >
-            {activeTab === "home" ? `Lesson ${nextLessonId}` : "Level Test"}
+            {!isUnlocked
+              ? "Unlock ₹50"
+              : activeTab === "home"
+              ? `Lesson ${nextLessonId}`
+              : "Level Test"}
           </button>
         </div>
       </header>
@@ -415,7 +474,10 @@ export default function App() {
             progress={progress}
             onNavigate={handleNavigate}
             onOpenLesson={handleOpenLesson}
-            onOpenLevelTest={() => setShowLevelTest(true)}
+            onOpenLevelTest={() =>
+              isUnlocked ? setShowLevelTest(true) : setShowUnlock(true)
+            }
+            onOpenUnlock={() => setShowUnlock(true)}
             onUpdateReminder={handleUpdateReminder}
             onToggleMission={handleToggleMission}
           />
@@ -425,6 +487,8 @@ export default function App() {
           <GrammarView
             key={`grammar-${subTabKey}`}
             progress={progress}
+            isUnlocked={isUnlocked}
+            onRequireUnlock={() => setShowUnlock(true)}
             initialSubTab={subTabHint}
             selectedLessonId={selectedLessonId}
             onSelectLesson={setSelectedLessonId}
@@ -440,6 +504,8 @@ export default function App() {
           <WordsView
             key={`words-${subTabKey}`}
             progress={progress}
+            isUnlocked={isUnlocked}
+            onRequireUnlock={() => setShowUnlock(true)}
             initialSubTab={subTabHint}
             onScheduleWord={handleScheduleWord}
             onToggleEssentialWord={handleToggleEssentialWord}
@@ -483,8 +549,15 @@ export default function App() {
       </main>
 
       {/* Subtle desktop footer */}
-      <footer className="hidden md:block border-t border-[#DFE4DE] py-6 text-center text-xs text-[#6C7B75]">
-        Jacob English · Learn English daily in 15 minutes with Mizo support · Live Voice enabled
+      <footer className="hidden md:flex items-center justify-center gap-4 border-t border-[#DFE4DE] py-6 text-xs text-[#6C7B75]">
+        <span>Jacob English · Learn English daily in 15 minutes with Mizo support · Live Voice enabled</span>
+        <button
+          type="button"
+          onClick={() => setShowUnlock(true)}
+          className="font-semibold text-[#1B5E4B] hover:underline cursor-pointer"
+        >
+          {isUnlocked ? "Lifetime Unlocked" : "Unlock Full App (₹50)"}
+        </button>
       </footer>
 
       {/* Mobile Bottom Navigation Bar */}
@@ -496,16 +569,22 @@ export default function App() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const locked =
+              !isUnlocked &&
+              (item.id === "speak" || item.id === "write" || item.id === "interview");
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleNavigate(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition cursor-pointer ${
                   active ? "text-[#1B5E4B]" : "text-[#6C7B75]"
                 }`}
               >
                 <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                {locked && (
+                  <Lock className="w-2.5 h-2.5 absolute top-1.5 right-3 text-[#7A8882]" />
+                )}
                 <span className="text-[11px] font-medium leading-none">
                   {item.label}
                 </span>
@@ -520,6 +599,14 @@ export default function App() {
           onClose={() => setShowLevelTest(false)}
           onComplete={handleCompleteLevelTest}
           onOpenLesson={handleOpenLesson}
+        />
+      )}
+
+      {showUnlock && (
+        <UnlockModal
+          isUnlocked={isUnlocked}
+          onUnlock={handleUnlockLifetime}
+          onClose={() => setShowUnlock(false)}
         />
       )}
     </div>
