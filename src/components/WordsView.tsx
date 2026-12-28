@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Search, CheckCircle2, CalendarClock, Loader2 } from "lucide-react";
 import { ALL_DICTIONARY, DAILY_WORDS } from "../data/wordsData";
 import type { DailyWord, DictionaryEntry, UserProgress } from "../types";
+import { generateAIContent } from "../utils/aiGenerate";
+import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
 import { CameraTranslateView } from "./CameraTranslateView";
 import { EssentialWordsView } from "./EssentialWordsView";
@@ -39,6 +41,57 @@ export function WordsView({
   const [aiResult, setAiResult] = useState<DictionaryEntry | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  // AI Vocabulary generator state
+  const [aiWords, setAiWords] = useState<DailyWord[]>([]);
+  const [vocabGenLoading, setVocabGenLoading] = useState(false);
+  const [vocabGenError, setVocabGenError] = useState<string | null>(null);
+
+  const handleGenerateVocab = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setVocabGenLoading(true);
+    setVocabGenError(null);
+    try {
+      const data = await generateAIContent<{
+        items: {
+          word: string;
+          pronunciation: string;
+          partOfSpeech: string;
+          mizo: string;
+          exampleEn: string;
+          exampleMz: string;
+        }[];
+      }>({
+        contentType: "vocabulary",
+        topic: topic || "Useful everyday English words",
+        level,
+        quantity,
+        previousItems: [
+          ...aiWords.map((w) => w.word),
+          ...DAILY_WORDS.slice(0, 15).map((w) => w.word),
+        ],
+      });
+      const stamped: DailyWord[] = (data.items || []).map((w, i) => ({
+        ...w,
+        id: `ai-word-${Date.now()}-${i}`,
+        day: 0,
+      }));
+      setAiWords((prev) => (mode === "more" ? [...stamped, ...prev] : stamped));
+    } catch (err) {
+      setVocabGenError(err instanceof Error ? err.message : "Could not generate words.");
+    } finally {
+      setVocabGenLoading(false);
+    }
+  };
 
   const dueWords = DAILY_WORDS.filter((w) => {
     const rev = progress.wordReviews[w.id];
@@ -88,11 +141,11 @@ export function WordsView({
             Daily Words &amp; Dictionary
           </h1>
           <p className="text-sm sm:text-base text-[#4E5D57] mt-1">
-            Nitin thu thar 5 · Ngaithla la, sawi ve la, ennawn hun (1 / 3 / 7 days) set rawh.
+            Learn 5 new words daily · Listen, speak aloud, and schedule review after 1, 3, or 7 days.
           </p>
         </div>
         <p className="text-sm font-semibold text-[#1B5E4B] tabular-nums whitespace-nowrap">
-          Thiam tawh: {learnedCount} / {DAILY_WORDS.length}
+          Learned: {learnedCount} / {DAILY_WORDS.length}
         </p>
       </header>
 
@@ -105,7 +158,7 @@ export function WordsView({
             tab === "today" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Nitin 5 (Day {selectedDay})
+          Daily 5 (Day {selectedDay})
         </button>
         <button
           type="button"
@@ -114,7 +167,7 @@ export function WordsView({
             tab === "review" ? "bg-white text-[#14211D] shadow-xs" : "text-[#4E5D57]"
           }`}
         >
-          Ennawn ({dueWords.length})
+          Review ({dueWords.length})
         </button>
         <button
           type="button"
@@ -164,6 +217,39 @@ export function WordsView({
 
       {tab === "today" && (
         <div className="space-y-4">
+          <AIGeneratePanel
+            title="AI Generate Vocabulary"
+            description="Generate fresh English words with Mizo meaning, pronunciation & examples"
+            placeholder="e.g. Office work, hospital, cooking, job interview, feelings..."
+            suggestions={["Job Interview", "College Life", "Hospital / Health", "Travel"]}
+            quantityOptions={[3, 5, 8, 10]}
+            defaultQuantity={5}
+            quantityLabel="Words"
+            loading={vocabGenLoading}
+            error={vocabGenError}
+            hasGenerated={aiWords.length > 0}
+            onGenerate={handleGenerateVocab}
+            onClear={() => setAiWords([])}
+          />
+
+          {aiWords.length > 0 && (
+            <div className="space-y-3">
+              <p className="text-xs font-bold text-[#1B5E4B] uppercase tracking-wide">
+                AI Generated Words ({aiWords.length})
+              </p>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {aiWords.map((w) => (
+                  <WordCard
+                    key={w.id}
+                    item={w}
+                    reviewState={progress.wordReviews[w.id]}
+                    onSchedule={(days) => onScheduleWord(w.id, days)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Day selector */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
             {Array.from({ length: 12 }, (_, idx) => idx + 1).map((d) => {
@@ -207,17 +293,17 @@ export function WordsView({
             <div className="rounded-3xl bg-white border border-[#DFE4DE] p-8 text-center">
               <CalendarClock className="w-8 h-8 text-[#1B5E4B] mx-auto mb-3" />
               <h2 className="text-lg font-semibold text-[#14211D]">
-                Tunah ennawn tur a awm rih lo!
+                No words due for review right now!
               </h2>
               <p className="text-sm text-[#4E5D57] mt-1 max-w-md mx-auto">
-                Daily Words ah thu thar zir la, &ldquo;Naktukah&rdquo;, &ldquo;Ni 3 hnuah&rdquo;, emaw &ldquo;Kar 1 hnuah&rdquo; tiin click rawh. A hunah hetah a lo lang zel ang.
+                Learn daily words and choose &ldquo;Tomorrow&rdquo;, &ldquo;In 3 days&rdquo;, or &ldquo;In 1 week&rdquo;. They will appear here when due.
               </p>
               <button
                 type="button"
                 onClick={() => setTab("today")}
                 className="mt-5 min-h-[46px] px-5 rounded-xl bg-[#1B5E4B] text-white text-sm font-medium cursor-pointer hover:bg-[#14493A]"
               >
-                Day {selectedDay} en rawh
+                Open Day {selectedDay}
               </button>
             </div>
           ) : (
@@ -256,11 +342,10 @@ export function WordsView({
                       </span>
                     )}
                   </div>
-                  <p className="text-sm font-medium text-[#1B5E4B] mt-0.5">{w.mizo}</p>
+                  <p className="text-sm font-medium text-[#1B5E4B] mt-0.5">Meaning: {w.mizo}</p>
                   <p className="text-sm text-[#4E5D57] mt-1">{w.exampleEn}</p>
-                  <p className="text-xs text-[#6C7B75]">{w.exampleMz}</p>
                 </div>
-                <AudioButtons text={`${w.word}. ${w.exampleEn}`} compact label="Ngaithla" />
+                <AudioButtons text={`${w.word}. ${w.exampleEn}`} compact label="Listen" />
               </div>
             );
           })}
@@ -271,7 +356,7 @@ export function WordsView({
         <div className="space-y-4">
           <div className="rounded-3xl bg-white border border-[#DFE4DE] p-5 sm:p-6">
             <label htmlFor="dict-search" className="block text-sm font-semibold text-[#14211D] mb-2">
-              English emaw Mizo tawngin zawng rawh
+              Search English or Mizo word
             </label>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <div className="relative flex-1">
@@ -286,7 +371,7 @@ export function WordsView({
                       handleAiLookup();
                     }
                   }}
-                  placeholder="Entirna: suitable, lawm, confident..."
+                  placeholder="Example: suitable, lawm, confident..."
                   className="w-full min-h-[50px] pl-10 pr-4 rounded-xl border border-[#DFE4DE] bg-[#F6F7F5] text-base text-[#14211D] placeholder:text-[#6C7B75] focus:outline-2 focus:outline-[#1B5E4B]"
                 />
               </div>
@@ -297,11 +382,11 @@ export function WordsView({
                 className="min-h-[50px] px-5 rounded-xl bg-[#1B5E4B] text-white font-medium text-sm hover:bg-[#14493A] disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 {aiLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>AI-in zawng</span>
+                <span>AI Lookup</span>
               </button>
             </div>
             <p className="text-xs text-[#6C7B75] mt-2">
-              Offline dictionary-ah thu 105 a awm sa. I duh thu a awm loh chuan &ldquo;AI-in zawng&rdquo; tih button hmet rawh.
+              105 words work offline. Tap &ldquo;AI Lookup&rdquo; to define any other English or Mizo word.
             </p>
           </div>
 
@@ -387,22 +472,22 @@ function WordCard({ item, reviewState, onSchedule }: WordCardProps) {
           {reviewState?.learned && (
             <span className="text-xs font-semibold text-[#1B5E4B] inline-flex items-center gap-1 shrink-0 pt-1">
               <CheckCircle2 className="w-4 h-4" />
-              <span>Zir tawh</span>
+              <span>Learned</span>
             </span>
           )}
         </div>
 
-        <p className="mt-2 text-lg font-semibold text-[#1B5E4B]">
-          = {item.mizo}
+        <p className="mt-2 text-base font-semibold text-[#1B5E4B]">
+          Meaning: {item.mizo}
         </p>
 
         <div className="mt-4 rounded-2xl bg-[#F6F7F5] p-4">
+          <p className="text-xs font-medium text-[#6C7B75] mb-1">Sentence:</p>
           <p className="text-base font-medium text-[#14211D]">{item.exampleEn}</p>
-          <p className="text-sm text-[#4E5D57] mt-1">{item.exampleMz}</p>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <AudioButtons text={item.word} compact label="Thu ngaithla" />
+          <AudioButtons text={item.word} compact label="Word" />
           <AudioButtons text={item.exampleEn} compact label="Sentence" />
         </div>
 
@@ -412,13 +497,13 @@ function WordCard({ item, reviewState, onSchedule }: WordCardProps) {
       {/* Spaced repetition buttons */}
       <div className="mt-4 pt-4 border-t border-[#E6EBE5]">
         <p className="text-xs font-medium text-[#4E5D57] mb-2">
-          Engtikah nge i ennawn leh ang?
+          Review again:
         </p>
         <div className="grid grid-cols-3 gap-2">
           {[
-            { days: 1, label: "Naktukah" },
-            { days: 3, label: "Ni 3 hnu" },
-            { days: 7, label: "Kar 1 hnu" },
+            { days: 1, label: "Tomorrow" },
+            { days: 3, label: "In 3 days" },
+            { days: 7, label: "In 1 week" },
           ].map((btn) => {
             const picked =
               reviewState?.learned && reviewState.intervalDays === btn.days;

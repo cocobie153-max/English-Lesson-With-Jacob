@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Clock, FileCheck2, RotateCcw, XCircle } from "lucide-react";
 import { EXAM_PAPERS } from "../data/examsAndMissionsData";
 import type { ExamAttempt, ExamPaper, MistakeCategory } from "../types";
+import { generateAIContent } from "../utils/aiGenerate";
+import { AIGeneratePanel } from "./AIGeneratePanel";
 
 interface ExamModeViewProps {
   attempts: ExamAttempt[];
@@ -15,9 +17,65 @@ interface ExamModeViewProps {
 
 export function ExamModeView({ attempts, onFinishExam }: ExamModeViewProps) {
   const [selectedPaper, setSelectedPaper] = useState<ExamPaper | null>(null);
+  const [aiPapers, setAiPapers] = useState<ExamPaper[]>([]);
+  const [genLoading, setGenLoading] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [submitted, setSubmitted] = useState(false);
+
+  const allPapers = [...aiPapers, ...EXAM_PAPERS];
+
+  const handleGenerateTest = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setGenLoading(true);
+    setGenError(null);
+    try {
+      const data = await generateAIContent<{
+        title: string;
+        subtitle: string;
+        durationMinutes: number;
+        questions: {
+          section: string;
+          q: string;
+          options: string[];
+          answer: number;
+          category: MistakeCategory;
+          explainMz: string;
+        }[];
+      }>({
+        contentType: "test",
+        topic: topic || "Mixed Grammar, Vocabulary, and Spelling",
+        level,
+        quantity,
+        previousItems: allPapers.flatMap((p) => p.questions.slice(0, 6).map((q) => q.q)),
+      });
+      const paper: ExamPaper = {
+        id: `ai-test-${Date.now()}` as ExamPaper["id"],
+        title: data.title,
+        subtitleMz: data.subtitle,
+        durationMinutes: Math.max(3, Math.min(30, Number(data.durationMinutes) || 10)),
+        questions: (data.questions || []).map((q, i) => ({
+          ...q,
+          id: `ai-q-${Date.now()}-${i}`,
+        })),
+      };
+      setAiPapers((prev) => (mode === "more" ? [paper, ...prev] : [paper]));
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : "Could not generate test.");
+    } finally {
+      setGenLoading(false);
+    }
+  };
 
   const handleSubmit = (paper: ExamPaper) => {
     let score = 0;
@@ -72,12 +130,27 @@ export function ExamModeView({ attempts, onFinishExam }: ExamModeViewProps) {
             Examination Mode (College · MPSC · SSC)
           </h2>
           <p className="text-sm text-[#4E5D57] mt-1">
-            Hun bithliah (timer) nen exam tak tak angin bei chhin rawh. Chhan dik loh te Mistake Notebook-ah a in-save nghal a, Mizo-in a hrilhfiah vek ang.
+            Practice timed College, MPSC, and SSC-style tests. Wrong answers are saved to your Mistake Notebook with Mizo explanations.
           </p>
         </section>
 
+        <AIGeneratePanel
+          title="AI Generate Custom Test"
+          description="Create a fresh timed exam on any topic, difficulty, or question count"
+          placeholder="e.g. Tenses test, MPSC English mock, prepositions, vocabulary quiz..."
+          suggestions={["Tenses & Verbs", "MPSC English", "Prepositions", "Spelling & Vocab"]}
+          quantityOptions={[5, 8, 10, 15]}
+          defaultQuantity={10}
+          quantityLabel="Questions"
+          loading={genLoading}
+          error={genError}
+          hasGenerated={aiPapers.length > 0}
+          onGenerate={handleGenerateTest}
+          onClear={() => setAiPapers([])}
+        />
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {EXAM_PAPERS.map((paper) => {
+          {allPapers.map((paper) => {
             const best = attempts
               .filter((a) => a.examId === paper.id)
               .reduce((max, a) => Math.max(max, Math.round((a.score / a.total) * 100)), 0);
@@ -112,7 +185,7 @@ export function ExamModeView({ attempts, onFinishExam }: ExamModeViewProps) {
                   }}
                   className="min-h-[46px] px-4 rounded-xl bg-[#1B5E4B] text-white text-sm font-semibold hover:bg-[#14493A] cursor-pointer"
                 >
-                  Exam tan rawh
+                  Start Exam
                 </button>
               </div>
             );
@@ -132,7 +205,7 @@ export function ExamModeView({ attempts, onFinishExam }: ExamModeViewProps) {
         <div>
           <p className="text-sm font-bold text-[#14211D]">{selectedPaper.title}</p>
           <p className="text-xs text-[#4E5D57] tabular-nums">
-            Chhan tawh: {Object.keys(answers).length} / {selectedPaper.questions.length}
+            Answered: {Object.keys(answers).length} / {selectedPaper.questions.length}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -166,7 +239,7 @@ export function ExamModeView({ attempts, onFinishExam }: ExamModeViewProps) {
             {scoreCount} / {selectedPaper.questions.length}
           </p>
           <p className="text-sm text-[#2D5A4C]">
-            Tihsual zawng zawng Mistake Notebook-ah a in-save tawh e. Hnuai lama Mizo hrilhfiahna chhiar chiang rawh.
+            All mistakes have been saved to your Mistake Notebook. Review the Mizo explanations below.
           </p>
           <div className="flex flex-wrap justify-center gap-2.5 pt-2">
             <button
@@ -179,14 +252,14 @@ export function ExamModeView({ attempts, onFinishExam }: ExamModeViewProps) {
               className="min-h-[44px] px-4 rounded-xl bg-[#1B5E4B] text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>Ti nawn rawh</span>
+              <span>Retake Exam</span>
             </button>
             <button
               type="button"
               onClick={() => setSelectedPaper(null)}
               className="min-h-[44px] px-4 rounded-xl bg-white border border-[#CFE1D9] text-[#14211D] text-sm font-medium cursor-pointer"
             >
-              Exam dang thlang
+              Choose Another Exam
             </button>
           </div>
         </section>
@@ -244,7 +317,7 @@ export function ExamModeView({ attempts, onFinishExam }: ExamModeViewProps) {
           onClick={() => handleSubmit(selectedPaper)}
           className="w-full min-h-[52px] rounded-2xl bg-[#1B5E4B] text-white font-semibold text-base hover:bg-[#14493A] cursor-pointer"
         >
-          Exam Submit &amp; Result en rawh
+          Submit Exam &amp; View Results
         </button>
       )}
     </div>

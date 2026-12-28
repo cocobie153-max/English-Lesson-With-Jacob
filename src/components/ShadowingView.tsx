@@ -1,7 +1,10 @@
 import { useRef, useState } from "react";
 import { CheckCircle2, Headphones, Mic, Square, ArrowRight } from "lucide-react";
 import { SHADOWING_ITEMS } from "../data/examsAndMissionsData";
+import type { ShadowingItem } from "../types";
+import { generateAIContent } from "../utils/aiGenerate";
 import { computeWordMatch, speakText } from "../utils/speech";
+import { AIGeneratePanel } from "./AIGeneratePanel";
 
 interface ShadowingViewProps {
   completedIds: string[];
@@ -20,14 +23,60 @@ interface SpeechRecLike {
 
 export function ShadowingView({ completedIds, onComplete }: ShadowingViewProps) {
   const [idx, setIdx] = useState(0);
+  const [aiItems, setAiItems] = useState<ShadowingItem[]>([]);
+  const [genLoading, setGenLoading] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
   const [active, setActive] = useState(false);
   const [spoken, setSpoken] = useState("");
   const [slowMode, setSlowMode] = useState(true);
   const [result, setResult] = useState<{ score: number; matched: { word: string; ok: boolean }[] } | null>(null);
   const recRef = useRef<SpeechRecLike | null>(null);
 
-  const item = SHADOWING_ITEMS[idx];
+  const allItems = [...aiItems, ...SHADOWING_ITEMS];
+  const safeIdx = idx % allItems.length;
+  const item = allItems[safeIdx];
   const isDone = completedIds.includes(item.id);
+
+  const handleGenerate = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setGenLoading(true);
+    setGenError(null);
+    try {
+      const data = await generateAIContent<{
+        items: { text: string; mizo: string; tipMz: string }[];
+      }>({
+        contentType: "listening_practice",
+        topic: topic || "Natural spoken English rhythm and pronunciation sentences",
+        level,
+        quantity,
+        previousItems: allItems.map((it) => it.text),
+      });
+      const stamped: ShadowingItem[] = (data.items || []).map((it, i) => ({
+        id: `ai-shadow-${Date.now()}-${i}`,
+        text: it.text,
+        mizo: it.mizo,
+        rhythmTipMz: it.tipMz,
+        focusWords: [],
+      }));
+      setAiItems((prev) => (mode === "more" ? [...stamped, ...prev] : stamped));
+      setIdx(0);
+      setSpoken("");
+      setResult(null);
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : "Could not generate sentences.");
+    } finally {
+      setGenLoading(false);
+    }
+  };
 
   const startShadow = () => {
     setResult(null);
@@ -88,7 +137,7 @@ export function ShadowingView({ completedIds, onComplete }: ShadowingViewProps) 
   };
 
   const goNext = () => {
-    setIdx((i) => (i + 1) % SHADOWING_ITEMS.length);
+    setIdx((i) => (i + 1) % allItems.length);
     setSpoken("");
     setResult(null);
     setActive(false);
@@ -96,19 +145,39 @@ export function ShadowingView({ completedIds, onComplete }: ShadowingViewProps) 
 
   return (
     <div className="space-y-4 max-w-3xl">
+      <AIGeneratePanel
+        title="AI Generate Shadowing Sentences"
+        description="Practice rhythm and fluency with fresh sentences on any topic"
+        placeholder="e.g. Polite greetings, job interview answers, ordering food..."
+        suggestions={["Daily fluency", "Interview intro", "Travel talk", "Small talk"]}
+        quantityOptions={[3, 5, 8]}
+        defaultQuantity={5}
+        quantityLabel="Sentences"
+        loading={genLoading}
+        error={genError}
+        hasGenerated={aiItems.length > 0}
+        onGenerate={handleGenerate}
+        onClear={() => {
+          setAiItems([]);
+          setIdx(0);
+          setResult(null);
+          setSpoken("");
+        }}
+      />
+
       <section className="rounded-3xl bg-white border border-[#DFE4DE] p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-xl font-bold text-[#14211D] flex items-center gap-2">
               <Headphones className="w-5 h-5 text-[#1B5E4B]" />
-              <span>Shadowing Practice (Rualin sawi ve)</span>
+              <span>Shadowing Practice</span>
             </h2>
             <p className="text-sm text-[#4E5D57] mt-1">
-              English aw a rik rual chiahin sawi ve nghal rawh — rhythm, fluency, leh pronunciation a ti tha chak ber.
+              Listen and repeat aloud at the same time to build natural rhythm, fluency, and pronunciation.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#1B5E4B] tabular-nums">
-            {idx + 1} / {SHADOWING_ITEMS.length} {isDone ? "✓" : ""}
+            {safeIdx + 1} / {allItems.length} {isDone ? "✓" : ""}
           </span>
         </div>
 
@@ -194,10 +263,10 @@ export function ShadowingView({ completedIds, onComplete }: ShadowingViewProps) 
             </div>
             <p className="text-sm text-[#35443E]">
               {result.score >= 85
-                ? "Tha lutuk! Native speaker ang maia rual tha takin i sawi e."
+                ? "Excellent! Smooth rhythm and very clear pronunciation."
                 : result.score >= 60
-                ? "I ti tha hle! Hnuai lama thu hmaih deuh te sawi nawn leh rawh."
-                : "A pawi lo! Slow mode-ah ngaithla nawn la, muangchangin zui rawh."}
+                ? "Good job! Repeat the red words below once more."
+                : "Keep trying! Switch to Slow mode and follow along gently."}
             </p>
             <div className="flex flex-wrap gap-1.5 pt-1">
               {result.matched.map((m, i) => (

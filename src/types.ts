@@ -187,6 +187,33 @@ export interface UserProgress {
   dailyReminderTime: string; // "19:00"
   dailyReminderEnabled: boolean;
   levelResult: { score: number; total: number; labelMz: string; recommendedLesson: number } | null;
+  savedInterviews: CustomInterview[];
+}
+
+export interface CustomInterviewQuestion {
+  q: string;
+  focus: string;
+  sampleAnswer: string;
+  tipMz: string;
+}
+
+export interface CustomInterview {
+  id: string;
+  title: string;
+  interviewType: string;
+  jobRole: string;
+  organization: string;
+  topic: string;
+  difficulty: "Beginner" | "Intermediate" | "Advanced";
+  durationMinutes: number;
+  personality: "formal" | "friendly";
+  interviewerRole: string;
+  greeting: string;
+  summaryNote: string;
+  questions: CustomInterviewQuestion[];
+  documentSummary?: string;
+  createdAt: number;
+  lastPracticedAt?: number;
 }
 
 export interface WritingCorrectionResponse {

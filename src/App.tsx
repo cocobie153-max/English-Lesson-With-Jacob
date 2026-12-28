@@ -18,6 +18,7 @@ import { GRAMMAR_LESSONS } from "./data/grammarData";
 import { useOnlineStatus } from "./hooks/usePWA";
 import type {
   AppTab,
+  CustomInterview,
   DiaryEntry,
   LiveReport,
   MistakeCategory,
@@ -74,7 +75,7 @@ export default function App() {
         Notification.permission === "granted"
       ) {
         new Notification("Jacob English", {
-          body: "Vawiin minute 15 English zir a hun tawh e! Thu thar 5 zir ang.",
+          body: "Time for your 15-minute daily English practice! Let's learn 5 new words.",
         });
       }
     }, 15000);
@@ -302,6 +303,24 @@ export default function App() {
     });
   };
 
+  const handleSaveCustomInterview = (interview: CustomInterview) => {
+    setProgress((prev) => {
+      const exists = prev.savedInterviews.some((s) => s.id === interview.id);
+      if (exists) return prev;
+      return {
+        ...prev,
+        savedInterviews: [interview, ...prev.savedInterviews].slice(0, 30),
+      };
+    });
+  };
+
+  const handleDeleteCustomInterview = (id: string) => {
+    setProgress((prev) => ({
+      ...prev,
+      savedInterviews: prev.savedInterviews.filter((s) => s.id !== id),
+    }));
+  };
+
   const handleMarkPatternPracticed = (patternId: string) => {
     setProgress((prev) => {
       if (prev.practicedPatterns.includes(patternId)) return prev;
@@ -387,7 +406,7 @@ export default function App() {
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 md:pb-12">
         {!isOnline && (
           <div className="mb-4 rounded-2xl bg-[#FEF3C7] border border-[#FCD34D] px-4 py-2.5 text-sm text-[#92400E]">
-            Offline Mode — Grammar lesson {GRAMMAR_LESSONS.length}, Parts of Speech, leh thu thar zawng zawng i la zir zel thei.
+            Offline Mode — You can still study all {GRAMMAR_LESSONS.length} Grammar lessons, 1000+ words, essays, and exams.
           </div>
         )}
 
@@ -452,16 +471,20 @@ export default function App() {
 
         {activeTab === "interview" && (
           <InterviewView
+            key={`interview-${subTabKey}`}
             progress={progress}
+            initialSubTab={subTabHint}
             onTogglePracticed={handleToggleInterviewPracticed}
             onLiveReportReady={handleLiveReportReady}
+            onSaveCustomInterview={handleSaveCustomInterview}
+            onDeleteCustomInterview={handleDeleteCustomInterview}
           />
         )}
       </main>
 
       {/* Subtle desktop footer */}
       <footer className="hidden md:block border-t border-[#DFE4DE] py-6 text-center text-xs text-[#6C7B75]">
-        Jacob English · Mizo speakers tan nitin minute 15 English zirna · Live Voice enabled
+        Jacob English · Learn English daily in 15 minutes with Mizo support · Live Voice enabled
       </footer>
 
       {/* Mobile Bottom Navigation Bar */}

@@ -8,7 +8,9 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { GRAMMAR_LESSONS } from "../data/grammarData";
-import type { GrammarLesson, MistakeCategory, UserProgress } from "../types";
+import type { GrammarLesson, GrammarQuizQuestion, MistakeCategory, UserProgress } from "../types";
+import { generateAIContent } from "../utils/aiGenerate";
+import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
 import { ExamModeView } from "./ExamModeView";
 import { ColorTokenRow, PartsOfSpeechView, SvoLabView } from "./GrammarLab";
@@ -53,8 +55,47 @@ export function GrammarView({
       : "lessons"
   );
 
+  const [aiLessons, setAiLessons] = useState<GrammarLesson[]>([]);
+  const [lessonGenLoading, setLessonGenLoading] = useState(false);
+  const [lessonGenError, setLessonGenError] = useState<string | null>(null);
+
+  const allLessons = [...aiLessons, ...GRAMMAR_LESSONS];
+
+  const handleGenerateLesson = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setLessonGenLoading(true);
+    setLessonGenError(null);
+    try {
+      const data = await generateAIContent<Omit<GrammarLesson, "id">>({
+        contentType: "grammar_lesson",
+        topic: topic || "Useful English grammar rule for beginners",
+        level,
+        quantity,
+        previousItems: allLessons.slice(0, 15).map((l) => l.title),
+      });
+      const created: GrammarLesson = {
+        ...data,
+        id: 1000 + Date.now() % 100000,
+      };
+      setAiLessons((prev) => (mode === "more" ? [created, ...prev] : [created]));
+    } catch (err) {
+      setLessonGenError(err instanceof Error ? err.message : "Could not generate lesson.");
+    } finally {
+      setLessonGenLoading(false);
+    }
+  };
+
   const activeLesson = selectedLessonId
-    ? GRAMMAR_LESSONS.find((l) => l.id === selectedLessonId) || null
+    ? allLessons.find((l) => l.id === selectedLessonId) || null
     : null;
 
   if (activeLesson) {
@@ -66,7 +107,8 @@ export function GrammarView({
         onBack={() => onSelectLesson(null)}
         onComplete={(score, wrongItems) => onCompleteLesson(activeLesson.id, score, wrongItems)}
         onNextLesson={() => {
-          const next = GRAMMAR_LESSONS.find((l) => l.id === activeLesson.id + 1);
+          const curIdx = allLessons.findIndex((l) => l.id === activeLesson.id);
+          const next = curIdx >= 0 ? allLessons[curIdx + 1] : null;
           if (next) {
             onSelectLesson(next.id);
             window.scrollTo({ top: 0, behavior: "smooth" });
@@ -80,8 +122,8 @@ export function GrammarView({
 
   const filtered =
     levelFilter === "All"
-      ? GRAMMAR_LESSONS
-      : GRAMMAR_LESSONS.filter((l) => l.level === levelFilter);
+      ? allLessons
+      : allLessons.filter((l) => l.level === levelFilter);
 
   return (
     <div className="space-y-5 animate-soft-enter">
@@ -95,7 +137,7 @@ export function GrammarView({
           </p>
         </div>
         <p className="text-sm font-semibold text-[#1B5E4B] tabular-nums whitespace-nowrap">
-          Zawh tawh: {progress.completedLessons.length} / {GRAMMAR_LESSONS.length}
+          Completed: {progress.completedLessons.length} / {GRAMMAR_LESSONS.length}
         </p>
       </header>
 
@@ -164,18 +206,29 @@ export function GrammarView({
 
       {viewMode === "lessons" && (
         <>
+          <AIGeneratePanel
+            title="AI Generate Grammar Lesson"
+            description="Need a topic not listed or a different level? Generate a full lesson & quiz"
+            placeholder="e.g. Present Perfect, Active vs Passive, Conditionals, Modal verbs..."
+            suggestions={["Present Perfect", "Prepositions (in/on/at)", "Conditionals (If)", "Reported Speech"]}
+            quantityOptions={[5, 8, 10]}
+            defaultQuantity={5}
+            quantityLabel="Quiz Qs"
+            loading={lessonGenLoading}
+            error={lessonGenError}
+            hasGenerated={aiLessons.length > 0}
+            onGenerate={handleGenerateLesson}
+            onClear={() => setAiLessons([])}
+          />
+
           {/* Interactive Filter Tabs */}
           <div className="flex items-center gap-1.5 p-1 bg-[#EEF1EC] rounded-2xl w-fit max-w-full overflow-x-auto no-scrollbar">
             {(["All", "Easy", "Medium", "Advanced"] as const).map((lvl) => {
               const active = levelFilter === lvl;
               const label =
                 lvl === "All"
-                  ? `Zawng zawng (${GRAMMAR_LESSONS.length})`
-                  : lvl === "Easy"
-                  ? "Awlsam"
-                  : lvl === "Medium"
-                  ? "A lai"
-                  : "Sanga";
+                  ? `All (${allLessons.length})`
+                  : lvl;
               return (
                 <button
                   key={lvl}
@@ -196,6 +249,7 @@ export function GrammarView({
       {/* Lessons Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {filtered.map((lesson) => {
+          const isAiLesson = lesson.id >= 1000;
           const done = progress.completedLessons.includes(lesson.id);
           const score = progress.quizScores[lesson.id];
           return (
@@ -211,24 +265,19 @@ export function GrammarView({
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs text-[#6C7B75] mb-2 tabular-nums">
                   <span>
-                    Lesson {lesson.id} ·{" "}
-                    {lesson.level === "Easy"
-                      ? "Awlsam"
-                      : lesson.level === "Medium"
-                      ? "A lai"
-                      : "Sanga"}
+                    {isAiLesson ? "AI Lesson" : `Lesson ${lesson.id}`} · {lesson.level}
                   </span>
                   {done && (
                     <span className="inline-flex items-center gap-1 text-[#1B5E4B] font-semibold">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      {score !== undefined ? `${score}/10` : "Zawh"}
+                      {score !== undefined ? `${score}/10` : "Done"}
                     </span>
                   )}
                 </div>
                 <h2 className="text-base font-semibold text-[#14211D] group-hover:text-[#1B5E4B] transition-colors">
                   {lesson.title}
                 </h2>
-                <p className="text-sm text-[#4E5D57] mt-1">{lesson.titleMz}</p>
+                <p className="text-xs text-[#6C7B75] mt-1">{lesson.titleMz}</p>
               </div>
             </button>
           );
@@ -268,8 +317,47 @@ function LessonDetail({
     { category: MistakeCategory; wrong: string; right: string; explainMz: string; source: string }[]
   >([]);
   const [quizDone, setQuizDone] = useState(false);
+  const [aiQuizItems, setAiQuizItems] = useState<GrammarQuizQuestion[]>([]);
+  const [quizGenLoading, setQuizGenLoading] = useState(false);
+  const [quizGenError, setQuizGenError] = useState<string | null>(null);
 
-  const currentQ = lesson.quiz[qIndex];
+  const quizQuestions = aiQuizItems.length > 0 ? aiQuizItems : lesson.quiz;
+  const currentQ = quizQuestions[qIndex] || quizQuestions[0];
+
+  const handleGenerateQuiz = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setQuizGenLoading(true);
+    setQuizGenError(null);
+    try {
+      const data = await generateAIContent<{ items: GrammarQuizQuestion[] }>({
+        contentType: "grammar_quiz",
+        topic: topic || lesson.title,
+        level,
+        quantity,
+        previousItems: quizQuestions.map((q) => q.q),
+      });
+      const nextList = data.items || [];
+      setAiQuizItems((prev) => (mode === "more" ? [...prev, ...nextList] : nextList));
+      setQIndex(0);
+      setPicked(null);
+      setScore(0);
+      setWrongList([]);
+      setQuizDone(false);
+    } catch (err) {
+      setQuizGenError(err instanceof Error ? err.message : "Could not generate quiz.");
+    } finally {
+      setQuizGenLoading(false);
+    }
+  };
 
   const resetQuiz = () => {
     setQIndex(0);
@@ -299,7 +387,7 @@ function LessonDetail({
   };
 
   const handleNextQ = () => {
-    if (qIndex + 1 < lesson.quiz.length) {
+    if (qIndex + 1 < quizQuestions.length) {
       setQIndex((i) => i + 1);
       setPicked(null);
     } else {
@@ -324,7 +412,7 @@ function LessonDetail({
         {isCompleted && (
           <span className="text-xs font-semibold text-[#1B5E4B] inline-flex items-center gap-1 tabular-nums">
             <CheckCircle2 className="w-4 h-4" />
-            Zawh tawh{previousScore !== undefined ? ` (${previousScore}/10)` : ""}
+            Completed{previousScore !== undefined ? ` (${previousScore}/10)` : ""}
           </span>
         )}
       </div>
@@ -332,17 +420,12 @@ function LessonDetail({
       {/* Header */}
       <div className="rounded-3xl bg-white border border-[#DFE4DE] p-6">
         <p className="text-xs font-medium text-[#1B5E4B] mb-1.5 tabular-nums">
-          Lesson {lesson.id} of {GRAMMAR_LESSONS.length} ·{" "}
-          {lesson.level === "Easy"
-            ? "Awlsam"
-            : lesson.level === "Medium"
-            ? "A lai"
-            : "Sanga"}
+          Lesson {lesson.id} of {GRAMMAR_LESSONS.length} · {lesson.level}
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold text-[#14211D]">
           {lesson.title}
         </h1>
-        <p className="text-base text-[#4E5D57] mt-1">{lesson.titleMz}</p>
+        <p className="text-sm text-[#4E5D57] mt-1">{lesson.titleMz}</p>
 
         <div className="mt-5 flex items-center gap-1.5 p-1 bg-[#EEF1EC] rounded-2xl w-full sm:w-fit">
           <button
@@ -354,7 +437,7 @@ function LessonDetail({
                 : "text-[#4E5D57]"
             }`}
           >
-            Zirna (Explanation)
+            Learn
           </button>
           <button
             type="button"
@@ -365,7 +448,7 @@ function LessonDetail({
                 : "text-[#4E5D57]"
             }`}
           >
-            Quiz (Zawhna 10)
+            Quiz ({quizQuestions.length} Qs)
           </button>
         </div>
       </div>
@@ -376,7 +459,7 @@ function LessonDetail({
           <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6 space-y-4">
             <div className="rounded-2xl bg-[#E8F2EE] p-4">
               <p className="text-xs font-medium text-[#14493A] mb-1">
-                Formula (Hriat reng tur)
+                Key Formula
               </p>
               <p className="text-base sm:text-lg font-bold text-[#14211D]">
                 {lesson.ruleSummary}
@@ -397,7 +480,7 @@ function LessonDetail({
 
             <div>
               <h2 className="text-lg font-semibold text-[#14211D] mb-2">
-                Mizo tawnga hrilhfiahna
+                Explanation (Mizo support)
               </h2>
               <p className="text-base text-[#35443E] leading-relaxed">
                 {lesson.explanationMz}
@@ -406,7 +489,7 @@ function LessonDetail({
 
             <div className="pt-3 border-t border-[#EEF1EC]">
               <h3 className="text-sm font-semibold text-[#14211D] mb-2.5">
-                Thu pawimawh awmzia
+                Key Words &amp; Meanings
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {lesson.keyWords.map((kw) => (
@@ -425,7 +508,7 @@ function LessonDetail({
           {/* 5 Example Sentences */}
           <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6">
             <h2 className="text-lg font-semibold text-[#14211D] mb-4">
-              Entirna 5 (Example sentences)
+              5 Example Sentences
             </h2>
             <div className="divide-y divide-[#EEF1EC]">
               {lesson.examples.map((ex, i) => (
@@ -434,7 +517,6 @@ function LessonDetail({
                     <p className="text-base font-semibold text-[#14211D]">
                       {i + 1}. {ex.en}
                     </p>
-                    <p className="text-sm text-[#4E5D57] mt-0.5">{ex.mz}</p>
                   </div>
                   <AudioButtons text={ex.en} compact />
                 </div>
@@ -446,16 +528,16 @@ function LessonDetail({
           <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6">
             <h2 className="text-lg font-semibold text-[#14211D] flex items-center gap-2 mb-4">
               <AlertTriangle className="w-5 h-5 text-[#B45309]" />
-              <span>Mizo tawnga tihsual thin</span>
+              <span>Common Mistakes to Avoid</span>
             </h2>
             <div className="space-y-3">
               {lesson.commonMistakes.map((m) => (
                 <div key={m.wrong} className="rounded-2xl bg-[#F6F7F5] p-4 space-y-1.5">
                   <p className="text-sm text-[#B42318] line-through">
-                    Ti suh: {m.wrong}
+                    Avoid: {m.wrong}
                   </p>
                   <p className="text-base font-semibold text-[#1B5E4B]">
-                    He tiangin sawi rawh: {m.right}
+                    Say: {m.right}
                   </p>
                   <p className="text-sm text-[#4E5D57]">{m.reasonMz}</p>
                 </div>
@@ -471,24 +553,41 @@ function LessonDetail({
             }}
             className="w-full min-h-[54px] rounded-2xl bg-[#1B5E4B] text-white font-semibold text-base inline-flex items-center justify-center gap-2 hover:bg-[#14493A] active:scale-[0.98] transition cursor-pointer"
           >
-            <span>Quiz zawhna 10 chhang rawh</span>
+            <span>Start 10-Question Quiz</span>
             <ArrowRight className="w-5 h-5" />
           </button>
         </div>
       ) : (
-        <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6">
+        <div className="space-y-4">
+          <AIGeneratePanel
+            title="AI Generate Fresh Quiz Questions"
+            description="Practice with brand new questions at your level"
+            placeholder={`e.g. More practice on ${lesson.title}...`}
+            quantityOptions={[5, 8, 10]}
+            defaultQuantity={5}
+            quantityLabel="Qs"
+            loading={quizGenLoading}
+            error={quizGenError}
+            hasGenerated={aiQuizItems.length > 0}
+            onGenerate={handleGenerateQuiz}
+            onClear={() => {
+              setAiQuizItems([]);
+              resetQuiz();
+            }}
+          />
+          <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6">
           {!quizDone ? (
             <div>
               <div className="flex items-center justify-between text-xs text-[#6C7B75] mb-2 tabular-nums">
                 <span>
-                  Zawhna {qIndex + 1} / {lesson.quiz.length}
+                  Question {qIndex + 1} / {quizQuestions.length}
                 </span>
                 <span>Score: {score}</span>
               </div>
               <div className="h-2 rounded-full bg-[#EEF1EC] overflow-hidden mb-5">
                 <div
                   className="h-full bg-[#1B5E4B] transition-transform duration-200 origin-left"
-                  style={{ transform: `scaleX(${(qIndex + 1) / lesson.quiz.length})` }}
+                  style={{ transform: `scaleX(${(qIndex + 1) / quizQuestions.length})` }}
                 />
               </div>
 
@@ -535,8 +634,8 @@ function LessonDetail({
                 <div className="mt-5 rounded-2xl bg-[#F6F7F5] p-4 text-sm text-[#35443E]">
                   <p className="font-semibold mb-1">
                     {picked === currentQ.answer
-                      ? "Tha lutuk! A dik e."
-                      : "Dik lo deuh, mahse bei zel rawh:"}
+                      ? "Correct! Great job."
+                      : "Not quite — here is why:"}
                   </p>
                   <p>{currentQ.explainMz}</p>
                 </div>
@@ -549,9 +648,9 @@ function LessonDetail({
                   className="mt-5 w-full min-h-[52px] rounded-xl bg-[#1B5E4B] text-white font-semibold text-base inline-flex items-center justify-center gap-2 hover:bg-[#14493A] cursor-pointer"
                 >
                   <span>
-                    {qIndex + 1 < lesson.quiz.length
-                      ? "Zawhna dawtleh"
-                      : "Result en rawh"}
+                    {qIndex + 1 < quizQuestions.length
+                      ? "Next Question"
+                      : "See Result"}
                   </span>
                   <ArrowRight className="w-4.5 h-4.5" />
                 </button>
@@ -561,14 +660,14 @@ function LessonDetail({
             <div className="text-center py-4">
               <p className="text-sm text-[#4E5D57]">Lesson {lesson.id} Quiz Result</p>
               <p className="text-5xl font-bold text-[#1B5E4B] font-display tabular-nums mt-1">
-                {score} / {lesson.quiz.length}
+                {score} / {quizQuestions.length}
               </p>
               <p className="mt-3 text-lg font-semibold text-[#14211D]">
                 {score >= 8
-                  ? "Tha lutuk! I hre chiang hle mai!"
+                  ? "Excellent work! You mastered this lesson."
                   : score >= 5
-                  ? "I ti tha e! Ennawn leh la i thiam zual ang."
-                  : "A pawi lo! Hrilhfiahna chhiar nawn la bei leh rawh."}
+                  ? "Good effort! Review the explanation to improve further."
+                  : "Keep going! Read the explanation again and retry."}
               </p>
               <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
                 <button
@@ -578,8 +677,8 @@ function LessonDetail({
                 >
                   <span>
                     {lesson.id < GRAMMAR_LESSONS.length
-                      ? `Lesson ${lesson.id + 1}-ah kal rawh`
-                      : "Lesson list-ah kir rawh"}
+                      ? `Go to Lesson ${lesson.id + 1}`
+                      : "Back to Lessons"}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
@@ -589,12 +688,13 @@ function LessonDetail({
                   className="min-h-[50px] px-5 rounded-xl bg-[#EEF1EC] text-[#35443E] font-medium text-base inline-flex items-center justify-center gap-1.5 hover:bg-[#E1E6DF] cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  <span>Quiz ti nawn</span>
+                  <span>Retry Quiz</span>
                 </button>
               </div>
             </div>
           )}
         </section>
+        </div>
       )}
     </div>
   );

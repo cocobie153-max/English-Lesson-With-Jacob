@@ -62,12 +62,12 @@ export function CameraTranslateView() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Thlalak letlin a theih loh. Bei leh rawh.");
+        setError(data.error || "Could not translate this image. Please try again.");
       } else {
         setResult(data as CameraTranslateResult);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Internet check la, bei leh rawh.");
+      setError(err instanceof Error ? err.message : "Please check your internet and try again.");
     } finally {
       setLoading(false);
     }
@@ -81,7 +81,7 @@ export function CameraTranslateView() {
             Camera Translation (Book, Signboard, Notice)
           </h2>
           <p className="text-sm text-[#4E5D57] mt-1">
-            Lehkhabu, signboard, emaw notice thla la la — AI-in English thu a chhiar a, Mizo-in a letling nghal a, thu har awmzia a hrilhfiah ang che.
+            Take a photo of a book page, signboard, or notice — AI reads the English text, translates it to Mizo, and explains difficult words.
           </p>
         </div>
 
@@ -109,7 +109,7 @@ export function CameraTranslateView() {
             className="min-h-[54px] px-5 rounded-2xl bg-[#1B5E4B] text-white font-semibold text-base inline-flex items-center justify-center gap-2 hover:bg-[#14493A] disabled:opacity-50 cursor-pointer"
           >
             <Camera className="w-5 h-5" />
-            <span>Camera-in thla la rawh</span>
+            <span>Take Photo</span>
           </button>
           <button
             type="button"

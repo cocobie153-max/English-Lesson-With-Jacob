@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { CheckCircle2, XCircle, Loader2, ArrowRight, RotateCcw } from "lucide-react";
 import { PARTS_OF_SPEECH, SVO_PRACTICE_ITEMS } from "../data/grammarFoundation";
-import type { ColorToken, PartOfSpeechId, TokenRole, WritingCorrectionResponse } from "../types";
+import type { ColorToken, GrammarQuizQuestion, PartOfSpeechId, SvoPracticeItem, TokenRole, WritingCorrectionResponse } from "../types";
+import { generateAIContent } from "../utils/aiGenerate";
+import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
 
 export const TOKEN_COLOR_MAP: Record<TokenRole, { box: string; label: string }> = {
@@ -62,8 +64,58 @@ export function SvoLabView() {
   const [aiResult, setAiResult] = useState<WritingCorrectionResponse | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
 
-  const item = SVO_PRACTICE_ITEMS[idx];
+  const [aiSvoItems, setAiSvoItems] = useState<SvoPracticeItem[]>([]);
+  const [svoGenLoading, setSvoGenLoading] = useState(false);
+  const [svoGenError, setSvoGenError] = useState<string | null>(null);
+
+  const allItems = [...aiSvoItems, ...SVO_PRACTICE_ITEMS];
+  const safeIdx = idx % allItems.length;
+  const item = allItems[safeIdx];
   const builtText = [subj, verb, obj, place, time].filter((s) => s.trim()).join(" ").trim() + ".";
+
+  const handleGenerateSvo = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setSvoGenLoading(true);
+    setSvoGenError(null);
+    try {
+      const data = await generateAIContent<{
+        items: {
+          pattern: SvoPracticeItem["pattern"];
+          mz: string;
+          tokens: SvoPracticeItem["tokens"];
+        }[];
+      }>({
+        contentType: "svo_sentences",
+        topic: topic || "Everyday college and family sentences",
+        level,
+        quantity,
+        previousItems: allItems.map((it) => it.tokens.map((t) => t.text).join(" ")),
+      });
+      const stamped: SvoPracticeItem[] = (data.items || []).map((it, i) => ({
+        id: `ai-svo-${Date.now()}-${i}`,
+        pattern: it.pattern,
+        mz: it.mz,
+        tokens: it.tokens,
+      }));
+      setAiSvoItems((prev) => (mode === "more" ? [...stamped, ...prev] : stamped));
+      setIdx(0);
+      setAnswers({});
+      setChecked(false);
+    } catch (err) {
+      setSvoGenError(err instanceof Error ? err.message : "Could not generate sentences.");
+    } finally {
+      setSvoGenLoading(false);
+    }
+  };
 
   const handleTapToken = (tokenIdx: number) => {
     if (checked) return;
@@ -71,7 +123,7 @@ export function SvoLabView() {
   };
 
   const handleNext = () => {
-    setIdx((i) => (i + 1) % SVO_PRACTICE_ITEMS.length);
+    setIdx((i) => (i + 1) % allItems.length);
     setAnswers({});
     setChecked(false);
     setActiveRole("S");
@@ -151,15 +203,35 @@ export function SvoLabView() {
         </div>
       </section>
 
+      {/* AI Generate More S+V+O Sentences */}
+      <AIGeneratePanel
+        title="AI Generate S + V + O Sentences"
+        description="Get fresh color-coded sentences on any topic or level"
+        placeholder="e.g. Sports, cooking, travel, office work..."
+        suggestions={["Daily routine", "College life", "Market shopping", "Sports"]}
+        quantityOptions={[3, 5, 8]}
+        defaultQuantity={5}
+        loading={svoGenLoading}
+        error={svoGenError}
+        hasGenerated={aiSvoItems.length > 0}
+        onGenerate={handleGenerateSvo}
+        onClear={() => {
+          setAiSvoItems([]);
+          setIdx(0);
+          setAnswers({});
+          setChecked(false);
+        }}
+      />
+
       {/* Tap and Identify Game */}
       <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-lg font-semibold text-[#14211D]">
-              Tap la S, V, O thlang rawh
+              Tap &amp; Identify S, V, O ({safeIdx + 1} / {allItems.length})
             </h3>
             <p className="text-xs text-[#4E5D57]">
-              Pattern: {item.pattern} · Sentence {idx + 1} / {SVO_PRACTICE_ITEMS.length}
+              Pattern: {item.pattern} · Sentence {safeIdx + 1} / {allItems.length}
             </p>
           </div>
           <AudioButtons text={item.tokens.map((t) => t.text).join(" ")} compact />
@@ -353,14 +425,74 @@ export function PartsOfSpeechView() {
   const [tapped, setTapped] = useState<number[]>([]);
   const [identifyChecked, setIdentifyChecked] = useState(false);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const [aiPosByType, setAiPosByType] = useState<
+    Record<string, { examples: { word: string; en: string; mz: string }[]; quiz: GrammarQuizQuestion[] }>
+  >({});
+  const [posGenLoading, setPosGenLoading] = useState(false);
+  const [posGenError, setPosGenError] = useState<string | null>(null);
 
   const mod = PARTS_OF_SPEECH.find((p) => p.id === selected) || PARTS_OF_SPEECH[0];
+  const extraPos = aiPosByType[mod.id];
+  const allExamples = extraPos ? [...extraPos.examples, ...mod.examples] : mod.examples;
+  const allQuiz = extraPos ? [...extraPos.quiz, ...mod.quiz] : mod.quiz;
 
   const handleSelect = (id: PartOfSpeechId) => {
     setSelected(id);
     setTapped([]);
     setIdentifyChecked(false);
     setQuizAnswers({});
+    setPosGenError(null);
+  };
+
+  const handleGeneratePos = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setPosGenLoading(true);
+    setPosGenError(null);
+    try {
+      const data = await generateAIContent<{
+        examples: { word: string; en: string; mz: string }[];
+        quiz: GrammarQuizQuestion[];
+      }>({
+        contentType: "pos_exercises",
+        topic: `${mod.id}${topic ? ` — ${topic}` : ""}`,
+        level,
+        quantity,
+        previousItems: allExamples.map((e) => e.en),
+      });
+      setAiPosByType((prev) => {
+        const cur = prev[mod.id];
+        if (mode === "more" && cur) {
+          return {
+            ...prev,
+            [mod.id]: {
+              examples: [...(data.examples || []), ...cur.examples],
+              quiz: [...(data.quiz || []), ...cur.quiz],
+            },
+          };
+        }
+        return {
+          ...prev,
+          [mod.id]: {
+            examples: data.examples || [],
+            quiz: data.quiz || [],
+          },
+        };
+      });
+      setQuizAnswers({});
+    } catch (err) {
+      setPosGenError(err instanceof Error ? err.message : "Could not generate exercises.");
+    } finally {
+      setPosGenLoading(false);
+    }
   };
 
   const toggleWord = (i: number) => {
@@ -406,13 +538,32 @@ export function PartsOfSpeechView() {
           <ColorTokenRow tokens={mod.colorSentence} mz={mod.colorSentenceMz} />
         </div>
 
-        {/* 10 Examples */}
+        <AIGeneratePanel
+          title={`AI Generate ${mod.id} Examples & Quiz`}
+          description="Add fresh examples and quiz questions for this part of speech"
+          placeholder={`e.g. ${mod.id}s about school, travel, or interviews...`}
+          quantityOptions={[3, 5, 8]}
+          defaultQuantity={5}
+          loading={posGenLoading}
+          error={posGenError}
+          hasGenerated={Boolean(extraPos && extraPos.examples.length > 0)}
+          onGenerate={handleGeneratePos}
+          onClear={() =>
+            setAiPosByType((prev) => {
+              const copy = { ...prev };
+              delete copy[mod.id];
+              return copy;
+            })
+          }
+        />
+
+        {/* Examples */}
         <div>
           <h3 className="text-base font-semibold text-[#14211D] mb-3">
-            Entirna 10 ({mod.id})
+            Examples ({allExamples.length})
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {mod.examples.map((ex, i) => (
+            {allExamples.map((ex, i) => (
               <div
                 key={ex.en}
                 className="rounded-xl bg-[#F6F7F5] p-3.5 flex items-center justify-between gap-2"
@@ -484,16 +635,16 @@ export function PartsOfSpeechView() {
         </div>
       </section>
 
-      {/* Quick 5-question Quiz */}
+      {/* Quiz */}
       <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6 space-y-4">
         <h3 className="text-lg font-semibold text-[#14211D]">
-          {mod.id} Quiz (Zawhna {mod.quiz.length})
+          {mod.id} Quiz ({allQuiz.length} Questions)
         </h3>
         <div className="space-y-4">
-          {mod.quiz.map((q, qi) => {
+          {allQuiz.map((q, qi) => {
             const picked = quizAnswers[qi];
             return (
-              <div key={q.q} className="rounded-2xl bg-[#F6F7F5] p-4 space-y-2.5">
+              <div key={`${q.q}-${qi}`} className="rounded-2xl bg-[#F6F7F5] p-4 space-y-2.5">
                 <p className="text-base font-semibold text-[#14211D]">
                   {qi + 1}. {q.q}
                 </p>

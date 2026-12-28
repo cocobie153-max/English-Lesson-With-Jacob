@@ -11,7 +11,7 @@ interface VoicePracticeBoxProps {
 export function VoicePracticeBox({
   targetText,
   onSuccess,
-  titleMz = "I aw record la, lam ri check rawh",
+  titleMz = "Record your voice to check pronunciation",
 }: VoicePracticeBoxProps) {
   const { isRecording, audioUrl, transcript, errorMz, hasSpeechCheck, start, stop, reset } =
     useVoiceRecorder();
@@ -35,7 +35,7 @@ export function VoicePracticeBox({
             className="inline-flex items-center justify-center gap-2 px-4 min-h-[44px] rounded-xl bg-[#1B5E4B] text-white text-sm font-medium hover:bg-[#14493A] active:scale-[0.98] transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <Mic className="w-4 h-4" />
-            <span>Sawi ve rawh</span>
+            <span>Speak Now</span>
           </button>
         ) : (
           <button
@@ -44,7 +44,7 @@ export function VoicePracticeBox({
             className="inline-flex items-center justify-center gap-2 px-4 min-h-[44px] rounded-xl bg-[#B42318] text-white text-sm font-medium hover:bg-[#912018] active:scale-[0.98] transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <Square className="w-4 h-4 fill-current" />
-            <span>Ti tawp rawh</span>
+            <span>Stop</span>
           </button>
         )}
 
@@ -55,14 +55,14 @@ export function VoicePracticeBox({
             className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[44px] rounded-xl bg-[#EEF1EC] text-[#35443E] text-sm font-medium hover:bg-[#E1E6DF] transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-4 h-4" />
-            <span>Thar</span>
+            <span>Retry</span>
           </button>
         )}
       </div>
 
       {isRecording && (
         <p className="mt-2.5 text-sm text-[#B42318] font-medium">
-          A record mek... Chiang takin sawi rawh.
+          Recording... Speak clearly.
         </p>
       )}
 
@@ -75,7 +75,7 @@ export function VoicePracticeBox({
 
       {audioUrl && (
         <div className="mt-3">
-          <p className="text-xs text-[#6C7B75] mb-1">I aw record-na (ngaithla let rawh):</p>
+          <p className="text-xs text-[#6C7B75] mb-1">Your recording (play back):</p>
           <audio controls src={audioUrl} className="w-full h-10" />
         </div>
       )}
@@ -84,7 +84,7 @@ export function VoicePracticeBox({
         <div className="mt-3 rounded-xl bg-[#F6F7F5] border border-[#DFE4DE] p-3.5">
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-medium text-[#4E5D57]">
-              I sawi dan: &ldquo;{transcript}&rdquo;
+              You said: &ldquo;{transcript}&rdquo;
             </span>
             <span
               className={`text-sm font-semibold tabular-nums whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
@@ -111,17 +111,17 @@ export function VoicePracticeBox({
           </div>
           <p className="mt-2 text-xs text-[#4E5D57]">
             {matchResult.score >= 80
-              ? "Tha lutuk! Chiang takin i sawi e."
+              ? "Excellent! You spoke very clearly."
               : matchResult.score >= 50
-              ? "A tha e! Thu sen (underline) te kha vawi khat leh sawi nawn chhin rawh."
-              : "A pawilo, muangchangin ngaithla la bei nawn rawh!"}
+              ? "Good job! Try repeating the underlined red words once more."
+              : "Keep going! Listen slowly and try again."}
           </p>
         </div>
       )}
 
       {!hasSpeechCheck && audioUrl && !transcript && (
         <p className="mt-2 text-xs text-[#6C7B75]">
-          I aw i ngaithla let thei e. Automatic text check hi Chrome browser-ah a tha ber.
+          You can play back your voice above. Automatic pronunciation check works best in Chrome.
         </p>
       )}
     </div>

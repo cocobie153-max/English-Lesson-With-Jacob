@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
 import { CheckCircle2, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { ESSENTIAL_CATEGORIES, ESSENTIAL_WORDS } from "../data/essential1000";
+import type { EssentialWord } from "../types";
+import { generateAIContent } from "../utils/aiGenerate";
+import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
 
 interface EssentialWordsViewProps {
@@ -39,16 +42,122 @@ export function EssentialWordsView({ learnedWords, onToggleWord }: EssentialWord
   const safePage = Math.min(page, totalPages - 1);
   const slice = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
+  const [aiWords, setAiWords] = useState<EssentialWord[]>([]);
+  const [genLoading, setGenLoading] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+
+  const handleGenerate = async ({
+    topic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setGenLoading(true);
+    setGenError(null);
+    try {
+      const data = await generateAIContent<{
+        items: {
+          word: string;
+          pronunciation: string;
+          partOfSpeech: string;
+          mizo: string;
+          exampleEn: string;
+          exampleMz: string;
+        }[];
+      }>({
+        contentType: "vocabulary",
+        topic: topic || (category !== "All" ? `${category} vocabulary` : "High-frequency everyday English words"),
+        level,
+        quantity,
+        previousItems: aiWords.map((w) => w.word),
+      });
+      const stamped: EssentialWord[] = (data.items || []).map((w, idx) => ({
+        rank: idx + 1,
+        word: w.word,
+        pronunciation: w.pronunciation,
+        mizo: w.mizo,
+        exampleEn: w.exampleEn,
+        exampleMz: w.exampleMz,
+        category: w.partOfSpeech || "AI",
+      }));
+      setAiWords((prev) => (mode === "more" ? [...stamped, ...prev] : stamped));
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : "Could not generate words.");
+    } finally {
+      setGenLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      <AIGeneratePanel
+        title="AI Generate Extra Vocabulary"
+        description="Generate more words by topic, difficulty, or category"
+        placeholder="e.g. Action verbs, interview words, banking, technology..."
+        suggestions={["Daily verbs", "Office & Job", "Feelings & Mood", "Technology"]}
+        quantityOptions={[5, 8, 10]}
+        defaultQuantity={5}
+        quantityLabel="Words"
+        loading={genLoading}
+        error={genError}
+        hasGenerated={aiWords.length > 0}
+        onGenerate={handleGenerate}
+        onClear={() => setAiWords([])}
+      />
+
+      {aiWords.length > 0 && (
+        <div className="rounded-3xl bg-white border border-[#CFE1D9] divide-y divide-[#EEF1EC] overflow-hidden">
+          {aiWords.map((w) => {
+            const done = learnedSet.has(w.word.toLowerCase());
+            return (
+              <div
+                key={`ai-${w.word}-${w.rank}`}
+                className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F9FCFA]"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold text-[#1B5E4B]">AI</span>
+                    <span className="text-lg font-bold text-[#14211D]">{w.word}</span>
+                    <span className="text-xs text-[#6C7B75]">/{w.pronunciation}/</span>
+                    <span className="text-xs text-[#6C7B75]">· {w.category}</span>
+                  </div>
+                  <p className="text-sm font-semibold text-[#1B5E4B] mt-0.5">= {w.mizo}</p>
+                  <p className="text-sm text-[#35443E] mt-1">{w.exampleEn}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <AudioButtons text={`${w.word}. ${w.exampleEn}`} compact />
+                  <button
+                    type="button"
+                    onClick={() => onToggleWord(w.word)}
+                    className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap border transition ${
+                      done
+                        ? "bg-[#E8F2EE] border-[#1B5E4B] text-[#14493A]"
+                        : "bg-white border-[#DFE4DE] text-[#35443E] hover:bg-[#E8F2EE]"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{done ? "Learned" : "Mark Learned"}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <section className="rounded-3xl bg-white border border-[#DFE4DE] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
             <h2 className="text-xl font-bold text-[#14211D]">
-              Essential 1000 Words (Hman tam ber)
+              Essential 1000 Words
             </h2>
             <p className="text-sm text-[#4E5D57] mt-0.5">
-              English-a hman tam ber thu te — Mizo awmzia, lam rik, entirna sentence, leh mahni hmasawnna chhinchhiahna.
+              Most frequently used English words with Mizo meanings, pronunciation, example sentences, and progress tracking.
             </p>
           </div>
           <p className="text-sm font-bold text-[#1B5E4B] tabular-nums whitespace-nowrap">
@@ -73,7 +182,7 @@ export function EssentialWordsView({ learnedWords, onToggleWord }: EssentialWord
                 setSearch(e.target.value);
                 setPage(0);
               }}
-              placeholder="Thu zawng rawh (English emaw Mizo)..."
+              placeholder="Search words (English or Mizo)..."
               className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-[#DFE4DE] bg-[#F6F7F5] text-sm text-[#14211D]"
             />
           </div>
@@ -117,7 +226,7 @@ export function EssentialWordsView({ learnedWords, onToggleWord }: EssentialWord
       <div className="rounded-3xl bg-white border border-[#DFE4DE] divide-y divide-[#EEF1EC] overflow-hidden">
         {slice.length === 0 ? (
           <p className="p-8 text-center text-sm text-[#4E5D57]">
-            I zawn thu a awm lo. Search word dang han zawng rawh.
+            No matching words found. Try another search term.
           </p>
         ) : (
           slice.map((w) => {
@@ -153,7 +262,7 @@ export function EssentialWordsView({ learnedWords, onToggleWord }: EssentialWord
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{done ? "Thiam tawh" : "Thiam"}</span>
+                    <span>{done ? "Learned" : "Mark Learned"}</span>
                   </button>
                 </div>
               </div>

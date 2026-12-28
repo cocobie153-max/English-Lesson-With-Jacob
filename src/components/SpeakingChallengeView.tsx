@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square, RefreshCw, AlertCircle, Volume2 } from "lucide-react";
 import { DAILY_SPEAKING_TOPICS } from "../data/examsAndMissionsData";
 import type { MistakeCategory, SpeakingChallengeResult } from "../types";
+import { generateAIContent, type GeneratedSpeakingItem } from "../utils/aiGenerate";
 import { speakText } from "../utils/speech";
+import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AvatarFace } from "./AvatarFace";
 
 interface SpeakingChallengeViewProps {
@@ -26,7 +28,49 @@ interface SpeechRecLike {
 export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps) {
   const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000);
   const [topicIdx, setTopicIdx] = useState(dayOfYear % DAILY_SPEAKING_TOPICS.length);
-  const topic = DAILY_SPEAKING_TOPICS[topicIdx];
+  const [aiTopics, setAiTopics] = useState<{ en: string; mz: string; hintMz: string }[]>([]);
+  const [genLoading, setGenLoading] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+
+  const allTopics = [...aiTopics, ...DAILY_SPEAKING_TOPICS];
+  const safeIdx = topicIdx % allTopics.length;
+  const topic = allTopics[safeIdx];
+
+  const handleGenerateTopics = async ({
+    topic: userTopic,
+    level,
+    quantity,
+    mode,
+  }: {
+    topic: string;
+    level: "Easy" | "Medium" | "Advanced";
+    quantity: number;
+    mode: "fresh" | "more" | "different";
+  }) => {
+    setGenLoading(true);
+    setGenError(null);
+    try {
+      const data = await generateAIContent<{ items: GeneratedSpeakingItem[] }>({
+        contentType: "speaking_practice",
+        topic: userTopic || "Everyday 1-minute speaking topics for confidence",
+        level,
+        quantity,
+        context: "Generate 1-minute speaking challenge topics. Put topic question in 'title', Mizo meaning in 'mz', and short idea hint in 'tipMz'.",
+        previousItems: allTopics.map((t) => t.en),
+      });
+      const mapped = (data.items || []).map((it) => ({
+        en: it.title || it.prompt,
+        mz: it.mz,
+        hintMz: it.tipMz || it.sampleScript,
+      }));
+      setAiTopics((prev) => (mode === "more" ? [...mapped, ...prev] : mapped));
+      setTopicIdx(0);
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : "Could not generate topics.");
+    } finally {
+      setGenLoading(false);
+    }
+  };
 
   const [running, setRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(60);
@@ -52,7 +96,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
       setTranscript(finalText);
       await evaluateTranscript(finalText);
     } else {
-      setError("Aw record hmuh a awm lo. Mic phal la, tawng rawh (emaw a hnuaiah ziak chhin rawh).");
+      setError("No spoken text recorded yet. Allow your mic and speak, or type below.");
     }
   };
 
@@ -96,7 +140,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
     };
     const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SR) {
-      setError("I browser hian live speech recognition a support lo. Minute 1 chhung tawng la, i sawi chu a hnuaiah type rawh.");
+      setError("Your browser does not support live speech recognition. Speak for 1 minute and type your answer below.");
       return;
     }
 
@@ -122,7 +166,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
       rec.start();
       recRef.current = rec;
     } catch {
-      setError("Microphone hawn theih loh. Permission check la bei leh rawh.");
+      setError("Could not open microphone. Please allow mic permission and try again.");
     }
   };
 
@@ -143,7 +187,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Assessment siam a theih loh. Bei leh rawh.");
+        setError(data.error || "Could not assess your answer. Please try again.");
       } else {
         const parsed = data as SpeakingChallengeResult;
         setResult(parsed);
@@ -159,7 +203,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
         );
       }
     } catch {
-      setError("Internet check la, bei leh rawh.");
+      setError("Please check your internet and try again.");
     } finally {
       setLoading(false);
     }
@@ -167,21 +211,39 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
 
   return (
     <div className="space-y-5 max-w-3xl">
+      <AIGeneratePanel
+        title="AI Generate Speaking Topics"
+        description="Get fresh 1-minute speaking topics on any subject or level"
+        placeholder="e.g. Hobbies, technology, interview confidence, Mizoram culture..."
+        suggestions={["Daily life", "Career goals", "Technology", "Opinions"]}
+        quantityOptions={[3, 5, 8]}
+        defaultQuantity={3}
+        quantityLabel="Topics"
+        loading={genLoading}
+        error={genError}
+        hasGenerated={aiTopics.length > 0}
+        onGenerate={handleGenerateTopics}
+        onClear={() => {
+          setAiTopics([]);
+          setTopicIdx(0);
+        }}
+      />
+
       <section className="rounded-3xl bg-white border border-[#DFE4DE] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-[#1B5E4B] mb-1">
-              One-Minute Speaking Challenge
+              One-Minute Speaking Challenge ({safeIdx + 1} / {allTopics.length})
             </p>
             <h2 className="text-xl sm:text-2xl font-bold text-[#14211D]">{topic.en}</h2>
             <p className="text-sm font-medium text-[#4E5D57] mt-0.5">{topic.mz}</p>
-            <p className="text-xs text-[#6C7B75] mt-1">Puihna: {topic.hintMz}</p>
+            <p className="text-xs text-[#6C7B75] mt-1">Hint: {topic.hintMz}</p>
           </div>
           <button
             type="button"
             disabled={running}
             onClick={() => {
-              setTopicIdx((i) => (i + 1) % DAILY_SPEAKING_TOPICS.length);
+              setTopicIdx((i) => (i + 1) % allTopics.length);
               setResult(null);
               setTranscript("");
               setInterim("");
@@ -190,7 +252,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
             className="min-h-[40px] px-3.5 rounded-xl bg-[#EEF1EC] text-[#35443E] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Topic dang</span>
+            <span>Next Topic</span>
           </button>
         </div>
 
@@ -212,8 +274,8 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
             <div>
               <p className="text-xs text-white/70">
                 {running
-                  ? "AI Avatar in a ngaithla mek che..."
-                  : "Minute 1 chhung he thupui hi English-in sawi rawh"}
+                  ? "The AI Avatar is listening to you..."
+                  : "Speak about this topic in English for 1 minute"}
               </p>
               <p className="text-5xl font-bold text-white font-display tabular-nums mt-1">
                 00:{String(secondsLeft).padStart(2, "0")}
@@ -237,7 +299,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
                 className="min-h-[50px] px-6 rounded-2xl bg-[#B42318] hover:bg-[#912018] text-white font-semibold text-base inline-flex items-center gap-2 cursor-pointer"
               >
                 <Square className="w-4 h-4 fill-current" />
-                <span>Zo &amp; Check rawh</span>
+                <span>Stop &amp; Assess</span>
               </button>
             )}
           </div>
@@ -245,7 +307,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
 
         <div className="space-y-2">
           <label htmlFor="challenge-transcript" className="block text-xs font-medium text-[#4E5D57]">
-            I sawi thu (live transcript — i duh chuan i edit emaw type thei):
+            Your speech (live transcript — edit or type if needed):
           </label>
           <textarea
             id="challenge-transcript"
@@ -254,7 +316,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
             onChange={(e) => {
               if (!running) setTranscript(e.target.value);
             }}
-            placeholder="Start hmet la tawng rawh, hetah a lo lang zel ang..."
+            placeholder="Tap Start and begin speaking in English..."
             className="w-full p-3.5 rounded-2xl border border-[#DFE4DE] bg-[#F6F7F5] text-sm text-[#14211D]"
           />
           {!running && transcript.trim() && !loading && (
@@ -263,7 +325,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
               onClick={() => void evaluateTranscript(transcript)}
               className="min-h-[44px] px-5 rounded-xl bg-[#1B5E4B] text-white text-sm font-semibold cursor-pointer"
             >
-              AI-in Assessment siam rawh
+              Get AI Assessment
             </button>
           )}
         </div>
@@ -271,7 +333,7 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
         {loading && (
           <div className="rounded-2xl bg-[#E8F2EE] p-4 flex items-center gap-2.5 text-sm font-medium text-[#14493A]">
             <Loader2 className="w-4.5 h-4.5 animate-spin" />
-            <span>AI-in i tawngkam a check mek...</span>
+            <span>Checking your speaking response...</span>
           </div>
         )}
 

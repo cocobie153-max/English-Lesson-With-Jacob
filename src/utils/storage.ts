@@ -50,6 +50,7 @@ export const DEFAULT_PROGRESS: UserProgress = {
   dailyReminderTime: "19:00",
   dailyReminderEnabled: false,
   levelResult: null,
+  savedInterviews: [],
 };
 
 export function loadProgress(): UserProgress {
@@ -80,6 +81,7 @@ export function loadProgress(): UserProgress {
       todayMinutesDone: isNewDay ? 0 : parsed.todayMinutesDone ?? 0,
       todaySpeakingDone: isNewDay ? [] : parsed.todaySpeakingDone ?? [],
       streakCount: streakBroken ? 0 : parsed.streakCount ?? 0,
+      savedInterviews: parsed.savedInterviews ?? [],
     };
   } catch {
     return DEFAULT_PROGRESS;
@@ -187,9 +189,9 @@ export function getSkillAverages(stats: SkillStats): {
 }[] {
   const labels: Record<keyof SkillStats, string> = {
     grammar: "Grammar",
-    vocabulary: "Thu thar (Vocabulary)",
-    pronunciation: "Lam rik (Pronunciation)",
-    writing: "Ziak (Writing)",
+    vocabulary: "Vocabulary",
+    pronunciation: "Pronunciation",
+    writing: "Writing",
     spelling: "Spelling",
     interview: "Interview",
   };

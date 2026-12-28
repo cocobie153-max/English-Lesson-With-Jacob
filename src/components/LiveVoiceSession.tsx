@@ -12,7 +12,7 @@ import {
   RotateCcw,
   ScanFace,
 } from "lucide-react";
-import type { BodyLanguageResult, LiveReport } from "../types";
+import type { BodyLanguageResult, CustomInterview, LiveReport } from "../types";
 import {
   AvatarFace,
   type AvatarExpression,
@@ -28,12 +28,13 @@ export interface LiveTurn {
 }
 
 interface LiveVoiceSessionProps {
-  mode: "conversation" | "interview";
+  mode: "conversation" | "interview" | "custom_interview";
   avatarRole: AvatarRole;
   avatarGender: AvatarGender;
   scenario?: string;
   interviewType?: "Hostel" | "College" | "Job";
   interviewStyle?: "practice" | "real";
+  customInterview?: CustomInterview;
   title: string;
   subtitleMz: string;
   onClose: () => void;
@@ -112,6 +113,7 @@ export function LiveVoiceSession({
   scenario = "shop",
   interviewType = "Job",
   interviewStyle = "practice",
+  customInterview,
   title,
   subtitleMz,
   onClose,
@@ -133,6 +135,7 @@ export function LiveVoiceSession({
   const [liveAiBuffer, setLiveAiBuffer] = useState("");
   const [liveUserBuffer, setLiveUserBuffer] = useState("");
   const [silenceCount, setSilenceCount] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [report, setReport] = useState<LiveReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -197,7 +200,7 @@ export function LiveVoiceSession({
       camStreamRef.current = camStream;
       setCameraOn(true);
     } catch {
-      setCameraError("Camera hawn phalna a awm lo.");
+      setCameraError("Camera permission denied. Please allow camera access in browser settings.");
     }
   };
 
@@ -385,13 +388,28 @@ export function LiveVoiceSession({
         analyserRef.current = analyser;
         nextStartTimeRef.current = outputCtx.currentTime;
 
+        let sessionId = "";
+        if (mode === "custom_interview" && customInterview) {
+          const regRes = await fetch("/api/custom-live-session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(customInterview),
+          });
+          const regData = (await regRes.json()) as { sessionId?: string; error?: string };
+          if (!regRes.ok || !regData.sessionId) {
+            throw new Error(regData.error || "Could not prepare custom interview session.");
+          }
+          sessionId = regData.sessionId;
+        }
+
         const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
         const params = new URLSearchParams({
           mode,
           scenario,
           type: interviewType,
-          style: interviewStyle,
+          style: customInterview ? customInterview.personality : interviewStyle,
           gender: avatarGender,
+          ...(sessionId ? { sessionId } : {}),
         });
         const ws = new WebSocket(`${proto}//${window.location.host}/ws/live?${params.toString()}`);
         wsRef.current = ws;
@@ -490,6 +508,7 @@ export function LiveVoiceSession({
     scenario,
     interviewType,
     interviewStyle,
+    customInterview,
     avatarGender,
     cleanupMedia,
     flushAiTurn,
@@ -497,6 +516,13 @@ export function LiveVoiceSession({
     playChunk,
     stopAllPlayback,
   ]);
+
+  // Call duration timer
+  useEffect(() => {
+    if (status !== "live") return;
+    const t = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [status]);
 
   // 5-second silence auto-hint
   useEffect(() => {
@@ -557,21 +583,26 @@ export function LiveVoiceSession({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode,
-          context: mode === "interview" ? `${interviewType} (${interviewStyle})` : scenario,
+          mode: mode === "custom_interview" ? "interview" : mode,
+          context:
+            mode === "custom_interview" && customInterview
+              ? `${customInterview.interviewType} — ${customInterview.jobRole || customInterview.title} (${customInterview.personality}, ${customInterview.difficulty})`
+              : mode === "interview"
+              ? `${interviewType} (${interviewStyle})`
+              : scenario,
           turns: finalTurns,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setReportError(data.error || "Report siam a theih loh.");
+        setReportError(data.error || "Could not generate report. Please try again.");
       } else {
         const parsed = data as LiveReport;
         setReport(parsed);
         onReportReady?.(parsed);
       }
     } catch {
-      setReportError("Internet check la report en leh rawh.");
+      setReportError("Please check your internet and try again.");
     } finally {
       setReportLoading(false);
     }
@@ -619,16 +650,22 @@ export function LiveVoiceSession({
   const displayAiText = liveAiBuffer || lastAiTurn?.text || "";
   const displayAiMizo = !liveAiBuffer ? lastAiTurn?.mizo : undefined;
 
+  const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+  const ss = String(elapsedSec % 60).padStart(2, "0");
+  const durationLabel = customInterview
+    ? `${mm}:${ss} / ${String(customInterview.durationMinutes).padStart(2, "0")}:00`
+    : `${mm}:${ss}`;
+
   const speakingLabel =
     status === "connecting"
-      ? "Inzawm mek..."
+      ? "Connecting..."
       : aiSpeaking
-      ? `AI (${avatarRole === "friend" ? "Friend" : "Interviewer"}) a tawng mek`
+      ? `${avatarRole === "friend" ? "Friend" : "Interviewer"} speaking`
       : userSpeaking
-      ? "Nangmah i tawng mek"
+      ? "You are speaking"
       : muted
       ? "Mic off"
-      : "A ngaithla mek";
+      : "Listening...";
 
   return (
     <div className="rounded-3xl bg-[#11191C] text-white overflow-hidden border border-[#24343A] shadow-lg">
@@ -640,9 +677,16 @@ export function LiveVoiceSession({
             {avatarGender === "female" ? "Female" : "Male"} {avatarRole === "friend" ? "Friend" : "Interviewer"} · {subtitleMz}
           </p>
         </div>
-        <span className="text-xs font-medium px-3 py-1.5 rounded-xl bg-white/10 text-white whitespace-nowrap shrink-0">
-          {speakingLabel}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {status === "live" && (
+            <span className="text-xs font-semibold px-2.5 py-1.5 rounded-xl bg-white/10 text-[#B7DDD0] tabular-nums">
+              {durationLabel}
+            </span>
+          )}
+          <span className="text-xs font-medium px-3 py-1.5 rounded-xl bg-white/10 text-white whitespace-nowrap">
+            {speakingLabel}
+          </span>
+        </div>
       </div>
 
       {status === "error" && (
@@ -719,13 +763,13 @@ export function LiveVoiceSession({
             ) : (
               <p className="text-sm text-white/70 inline-flex items-center justify-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>AI a lo tawng tan mek...</span>
+                <span>Starting conversation...</span>
               </p>
             )}
 
             {liveUserBuffer && (
               <p className="mt-2 pt-2 border-t border-white/10 text-xs text-[#FDE68A]">
-                Nangmah: {liveUserBuffer}
+                You: {liveUserBuffer}
               </p>
             )}
           </div>
@@ -867,14 +911,14 @@ export function LiveVoiceSession({
             </div>
             <div className="flex-1">
               <h3 className="text-xl font-bold text-[#14211D]">
-                Inbiakna Report
+                Interview &amp; Speaking Report
               </h3>
               <p className="text-sm text-[#4E5D57] mt-0.5">
                 {report
                   ? report.overallMizoSummary
                   : reportLoading
-                  ? "Report a siam mek... Reilote nghak rawh."
-                  : "I zir chhuah avangin ka lawm e!"}
+                  ? "Creating your report... Please wait a moment."
+                  : "Great job completing this session!"}
               </p>
             </div>
             <button
@@ -882,7 +926,7 @@ export function LiveVoiceSession({
               onClick={onClose}
               className="min-h-[44px] px-4 rounded-xl bg-[#1B5E4B] text-white text-sm font-semibold cursor-pointer shrink-0"
             >
-              Kir leh rawh
+              Back
             </button>
           </div>
 
@@ -911,7 +955,7 @@ export function LiveVoiceSession({
           {reportLoading && (
             <div className="py-8 text-center text-sm text-[#4E5D57] flex items-center justify-center gap-2">
               <Loader2 className="w-5 h-5 animate-spin text-[#1B5E4B]" />
-              <span>Mark leh siamthatna a chhut mek...</span>
+              <span>Calculating scores and feedback...</span>
             </div>
           )}
 
@@ -931,13 +975,13 @@ export function LiveVoiceSession({
                   </p>
                 </div>
                 <div className="rounded-2xl bg-[#F6F7F5] p-4 text-center">
-                  <p className="text-xs text-[#4E5D57]">Lam ri</p>
+                  <p className="text-xs text-[#4E5D57]">Pronunciation</p>
                   <p className="text-2xl sm:text-3xl font-bold text-[#1B5E4B] tabular-nums">
                     {report.scores.pronunciation}/10
                   </p>
                 </div>
                 <div className="rounded-2xl bg-[#F6F7F5] p-4 text-center">
-                  <p className="text-xs text-[#4E5D57]">Inrintawkna</p>
+                  <p className="text-xs text-[#4E5D57]">Confidence</p>
                   <p className="text-2xl sm:text-3xl font-bold text-[#1B5E4B] tabular-nums">
                     {report.scores.confidence}/10
                   </p>
@@ -947,7 +991,7 @@ export function LiveVoiceSession({
               {report.mistakes.length > 0 && (
                 <div className="space-y-2.5">
                   <h4 className="text-base font-semibold text-[#14211D]">
-                    Tihsual &amp; Siamthatna
+                    Mistakes &amp; Corrections
                   </h4>
                   {report.mistakes.map((m, i) => (
                     <div key={i} className="rounded-2xl bg-[#F6F7F5] p-4 space-y-1">
@@ -963,12 +1007,12 @@ export function LiveVoiceSession({
                 <div className="space-y-2.5">
                   <h4 className="text-base font-semibold text-[#14211D] flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-[#1B5E4B]" />
-                    <span>Sentence tha / dik zawk</span>
+                    <span>Better Answers &amp; Sentences</span>
                   </h4>
                   {report.correctSentences.map((s, i) => (
                     <div key={i} className="rounded-2xl bg-[#F6F7F5] p-3.5">
                       <p className="text-sm font-semibold text-[#14211D]">{s.en}</p>
-                      <p className="text-xs text-[#4E5D57]">{s.mz}</p>
+                      {s.mz && <p className="text-xs text-[#4E5D57]">{s.mz}</p>}
                     </div>
                   ))}
                 </div>
@@ -977,7 +1021,7 @@ export function LiveVoiceSession({
               {report.newWords.length > 0 && (
                 <div>
                   <h4 className="text-base font-semibold text-[#14211D] mb-2">
-                    Thu thar zir chhuah te
+                    New Words to Remember
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {report.newWords.map((w, i) => (

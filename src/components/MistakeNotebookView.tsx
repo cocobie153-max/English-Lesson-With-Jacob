@@ -106,7 +106,7 @@ export function MistakeNotebookView({
                   }}
                   className="w-full min-h-[50px] rounded-xl bg-[#1B5E4B] text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>{quizIdx + 1 < quizPool.length ? "Dawtleh" : "Result en rawh"}</span>
+                  <span>{quizIdx + 1 < quizPool.length ? "Next" : "See Result"}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </>
@@ -119,7 +119,7 @@ export function MistakeNotebookView({
               {score} / {quizPool.length}
             </p>
             <p className="text-sm text-[#35443E]">
-              Tha lutuk! Tihsual i ennawn hian a dik zawk i hre reng mai ang.
+              Great job! Reviewing your mistakes helps you remember the correct form.
             </p>
             <div className="flex flex-wrap justify-center gap-3">
               <button
@@ -128,14 +128,14 @@ export function MistakeNotebookView({
                 className="min-h-[46px] px-5 rounded-xl bg-[#1B5E4B] text-white font-semibold inline-flex items-center gap-2 cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>Ti nawn rawh</span>
+                <span>Try Again</span>
               </button>
               <button
                 type="button"
                 onClick={() => setQuizActive(false)}
                 className="min-h-[46px] px-5 rounded-xl bg-[#EEF1EC] text-[#35443E] font-medium cursor-pointer"
               >
-                Notebook-ah kir
+                Back to Notebook
               </button>
             </div>
           </div>
@@ -149,13 +149,13 @@ export function MistakeNotebookView({
       <section className="rounded-3xl bg-white border border-[#DFE4DE] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-[#14211D]">
-            Mistake Notebook (Tihsual Chhinchhiahna)
+            Mistake Notebook
           </h2>
           <p className="text-sm text-[#4E5D57] mt-1">
-            Grammar quiz, exam, writing check, live voice leh speaking challenge-a i tihsual zawng zawng a in-save nghal a, kar tin ennawn quiz a siam thin.
+            Errors from grammar quizzes, exams, writing checks, live voice, and speaking challenges are saved automatically for weekly revision.
           </p>
           <p className="text-xs font-semibold text-[#1B5E4B] mt-2 tabular-nums">
-            La thiam loh: {activeCount} · Zawng zawng: {mistakes.length}
+            Needs review: {activeCount} · Total: {mistakes.length}
           </p>
         </div>
 
@@ -165,7 +165,7 @@ export function MistakeNotebookView({
           onClick={startQuiz}
           className="min-h-[48px] px-5 rounded-xl bg-[#1B5E4B] text-white text-sm font-semibold hover:bg-[#14493A] disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
         >
-          Weekly Quiz tan rawh
+          Start Weekly Quiz
         </button>
       </section>
 
@@ -181,7 +181,7 @@ export function MistakeNotebookView({
                 : "bg-white border-[#DFE4DE] text-[#35443E]"
             }`}
           >
-            {cat === "all" ? `Zawng zawng (${mistakes.length})` : cat}
+            {cat === "all" ? `All (${mistakes.length})` : cat}
           </button>
         ))}
       </div>
@@ -193,7 +193,7 @@ export function MistakeNotebookView({
             Tihsual chhinchhiah a la awm lo!
           </p>
           <p className="text-sm text-[#4E5D57] mt-1 max-w-md mx-auto">
-            Grammar quiz, Exam mode, Writing Studio emaw Live Voice i hman hunah i tihsual te hetah a lo in-save zel ang.
+            Errors from your Grammar quizzes, Exam Mode, Writing Studio, and Live Voice calls will appear here automatically.
           </p>
         </div>
       ) : (
@@ -222,7 +222,7 @@ export function MistakeNotebookView({
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{m.mastered ? "Thiam tawh" : "Mark thiam"}</span>
+                  <span>{m.mastered ? "Mastered" : "Mark Mastered"}</span>
                 </button>
                 <button
                   type="button"

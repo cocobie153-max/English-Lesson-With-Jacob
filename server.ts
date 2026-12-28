@@ -81,9 +81,41 @@ const SCENARIO_PROMPTS: Record<string, { title: string; role: string; starter: s
   },
 };
 
+interface CustomSessionConfig {
+  title: string;
+  interviewType: string;
+  jobRole: string;
+  organization: string;
+  topic: string;
+  difficulty: string;
+  durationMinutes: number;
+  personality: "formal" | "friendly";
+  interviewerRole: string;
+  greeting: string;
+  documentSummary?: string;
+  questions: { q: string; focus?: string }[];
+  createdAt: number;
+}
+
+const customSessions = new Map<string, CustomSessionConfig>();
+
+function pruneCustomSessions() {
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+  for (const [id, cfg] of customSessions.entries()) {
+    if (cfg.createdAt < cutoff) customSessions.delete(id);
+  }
+  if (customSessions.size > 200) {
+    const keys = Array.from(customSessions.keys()).slice(0, customSessions.size - 200);
+    for (const k of keys) customSessions.delete(k);
+  }
+}
+
 function pickLiveVoice(mode: string, gender: string, interviewStyle: string): string {
   const isFemale = gender === "female";
-  if (mode === "interview" && interviewStyle === "real") {
+  if ((mode === "interview" || mode === "custom_interview") && interviewStyle === "real") {
+    return isFemale ? "Kore" : "Charon";
+  }
+  if (mode === "custom_interview" && interviewStyle === "formal") {
     return isFemale ? "Kore" : "Charon";
   }
   return isFemale ? "Zephyr" : "Puck";
@@ -95,8 +127,51 @@ function buildLiveSystemInstruction(params: {
   interviewType: string;
   interviewStyle: string;
   gender: string;
+  customConfig?: CustomSessionConfig | null;
 }): { systemInstruction: string; voiceName: string; starterPrompt: string } {
-  const { mode, scenario, interviewType, interviewStyle, gender } = params;
+  const { mode, scenario, interviewType, interviewStyle, gender, customConfig } = params;
+
+  if (mode === "custom_interview" && customConfig) {
+    const isFormal = customConfig.personality === "formal";
+    const voiceName = pickLiveVoice("custom_interview", gender, customConfig.personality);
+    const questionList = customConfig.questions
+      .slice(0, 14)
+      .map((item, idx) => `${idx + 1}. ${item.q}${item.focus ? ` (focus: ${item.focus})` : ""}`)
+      .join("\n");
+
+    const paceNote =
+      customConfig.difficulty === "Beginner"
+        ? "Use very simple, slow, clear English with short sentences."
+        : customConfig.difficulty === "Advanced"
+        ? "Use clear, professional English appropriate for a competitive or senior panel interview, while keeping your speaking pace steady and understandable."
+        : "Use clear, natural everyday professional English at a moderate, easy-to-follow pace.";
+
+    return {
+      voiceName,
+      systemInstruction:
+        `You are playing ${customConfig.interviewerRole || "an experienced interviewer"} conducting a live face-to-face ${customConfig.interviewType} interview` +
+        `${customConfig.jobRole ? ` for the role/program of ${customConfig.jobRole}` : ""}` +
+        `${customConfig.organization ? ` at ${customConfig.organization}` : ""}.\n` +
+        `Topic / Focus: ${customConfig.topic || "General interview"}.\n` +
+        `Difficulty: ${customConfig.difficulty}. Target duration: ${customConfig.durationMinutes} minutes.\n` +
+        `${customConfig.documentSummary ? `Background from uploaded document:\n${customConfig.documentSummary}\n` : ""}` +
+        `Personality: ${
+          isFormal
+            ? "FORMAL, calm, respectful, and serious like a real interview panel. Do NOT interrupt or lecture during the interview. Acknowledge answers politely, ask brief follow-up questions if an answer is vague, and move smoothly through the question list."
+            : "FRIENDLY, supportive, warm, and encouraging like a helpful mentor. Praise good answers briefly, offer one tiny tip in simple English (with a short Mizo note only if really needed) after weak answers, and move through the question list."
+        }\n` +
+        `${paceNote}\n` +
+        `Language Rule: Speak mostly in simple, clear English (~70% English or more). Use brief Mizo only when Jacob asks for Help, speaks Mizo, or stays silent for 5 seconds.\n` +
+        `Ask ONE question at a time. Remember what Jacob says and ask natural follow-ups.\n` +
+        `If Jacob's answer is unclear or too short, politely ask: "Sorry, can you repeat that?"\n` +
+        `Prepared Interview Questions (ask them naturally in order, adapting to Jacob's answers):\n${questionList}\n` +
+        `When all questions are done, politely close the interview and summarize 1 strength and 1 thing to improve so Jacob can open the full written feedback report.`,
+      starterPrompt: `Start the live interview now as ${customConfig.interviewerRole || "the interviewer"}. Greet Jacob naturally: "${
+        customConfig.greeting || "Good morning Jacob, please take your seat."
+      }" Then ask your first question: "${customConfig.questions[0]?.q || "Could you please introduce yourself?"}"`,
+    };
+  }
+
   const voiceName = pickLiveVoice(mode, gender, interviewStyle);
 
   if (mode === "interview") {
@@ -111,18 +186,17 @@ function buildLiveSystemInstruction(params: {
     return {
       voiceName,
       systemInstruction: isReal
-        ? `You are a formal, serious, respectful interviewer conducting a REAL ${typeLabel} interview for Jacob, a beginner Mizo speaker. ` +
+        ? `You are a formal, serious, respectful interviewer conducting a REAL ${typeLabel} interview for Jacob. ` +
           `Speak clear, simple English at a calm, measured pace. Keep questions short (1–2 sentences). ` +
           `Do NOT correct grammar during Real Interview Mode — just listen carefully, remember every answer, and ask natural follow-up interview questions one at a time. ` +
-          `If Jacob's answer is unclear or too short to understand, politely ask: "Sorry, can you repeat that?" ` +
-          `If Jacob speaks in Mizo, politely note in one short sentence how to say it in simple English and invite him to continue. ` +
-          `If nudged about 5 seconds of silence, give one very brief encouraging hint in simple Mizo.`
-        : `You are a warm, friendly interviewer running a PRACTICE ${typeLabel} interview for Jacob, a beginner Mizo speaker. ` +
+          `If Jacob's answer is unclear, politely ask: "Sorry, can you repeat that?" ` +
+          `If Jacob speaks in Mizo, politely show the simple English version in one short sentence and invite him to continue. ` +
+          `If nudged about 5 seconds of silence or Help, give a very brief helpful hint in simple English with a tiny Mizo cue if needed.`
+        : `You are a warm, friendly interviewer running a PRACTICE ${typeLabel} interview for Jacob. ` +
           `Speak simple English slowly and clearly like a real human mentor. Ask one interview question at a time. ` +
           `If Jacob's answer is unclear, kindly ask: "Sorry, can you repeat that?" ` +
-          `After each good answer, briefly smile/praise them, gently correct any big mistake in 1 short sentence (with a quick Mizo tip if helpful), remember what they said, and ask the next natural follow-up question. ` +
-          `If Jacob speaks Mizo, warmly understand and teach how to say that exact idea in simple English. ` +
-          `If nudged about 5 seconds of silence, give a short friendly hint in Mizo with a starter English phrase they can repeat.`,
+          `After each good answer, praise them briefly, correct any big mistake in 1 short English sentence (with a brief Mizo meaning only if helpful), remember what they said, and ask the next question. ` +
+          `If nudged about 5 seconds of silence or Help, give a short hint in simple Mizo plus an easy English starter phrase.`,
       starterPrompt: isReal
         ? `Begin the formal ${typeLabel} interview now. Say warmly yet formally: "Good morning Jacob, please take your seat." Then ask him to introduce himself.`
         : `Begin the friendly practice ${typeLabel} interview now. Say warmly: "Good morning Jacob, please take your seat." Then smile and ask him to tell you a little about himself.`,
@@ -133,14 +207,14 @@ function buildLiveSystemInstruction(params: {
   return {
     voiceName,
     systemInstruction:
-      `You are playing ${sc.role}, practicing real-life face-to-face English conversation with Jacob, a beginner Mizo speaker from Mizoram. ` +
+      `You are playing ${sc.role}, practicing real-life face-to-face English conversation with Jacob. ` +
       `Sound completely natural, warm, and human — never robotic. ` +
-      `Always speak simple English, slow and clear, in short 1–2 sentence turns so Jacob has plenty of time to speak. ` +
-      `Remember everything Jacob tells you in this conversation and ask natural follow-up questions. ` +
+      `Speak mostly simple, clear English (~70%+ English) in short 1–2 sentence turns so Jacob gets plenty of speaking time. ` +
+      `Remember everything Jacob tells you and ask natural follow-up questions. ` +
       `If something is unclear, kindly ask: "Sorry, can you repeat that?" ` +
-      `If Jacob speaks Mizo, understand him naturally, praise him for trying, and gently teach him how to say that sentence in simple English. ` +
-      `When nudged about silence or help, give a very short helpful hint in Mizo plus a simple English sentence he can say right now.`,
-    starterPrompt: `Start the face-to-face conversation first right now as ${sc.role}. Greet Jacob warmly with eye contact, for example: "Good morning Jacob, please take your seat. ${sc.starter}"`,
+      `If Jacob speaks Mizo, understand naturally and teach how to say it in simple English. ` +
+      `When nudged about silence or help, give a short Mizo clue plus a simple English reply he can try right now.`,
+    starterPrompt: `Start the face-to-face conversation first right now as ${sc.role}. Greet Jacob warmly, for example: "Hello Jacob! ${sc.starter}"`,
   };
 }
 
@@ -313,10 +387,14 @@ async function startServer() {
         model: "gemini-helium",
         store: false,
         system_instruction:
-          "You are Jacob, a kind English coach for beginner Mizo speakers. " +
-          "Analyze the voice conversation/interview transcript below and return a helpful, encouraging report in simple Mizo. " +
-          "Score grammar, pronunciation clarity (estimate from transcript fluency/completeness), and confidence from 1 to 10. " +
-          "Highlight up to 5 real mistakes from the Learner with Mizo explanation, up to 5 strong/better English sentences with Mizo translation, and up to 6 useful new words with Mizo meanings.",
+          "You are Jacob, a kind English coach for Mizo speakers learning English. " +
+          "Use mostly simple English (~70% English, ~30% Mizo). " +
+          "Write overallMizoSummary in clear, simple English with a short encouraging Mizo sentence or key word meanings where helpful. " +
+          "For mistakes, keep mizoExplanation concise and practical: explain the rule in simple English plus a brief Mizo note where needed. " +
+          "For correctSentences, put clean English in 'en' and a concise key meaning or note in 'mz' (only translate hard phrases). " +
+          "For newWords, put the English word in 'word' and its Mizo meaning in 'mizo'. " +
+          "Score grammar, pronunciation clarity (estimated from fluency/completeness), and confidence from 1 to 10. " +
+          "Return up to 5 real mistakes, up to 5 strong/improved sentences, and up to 6 useful new words.",
         input: `Mode: ${mode} (${context})\n\nTranscript:\n${transcriptText}`,
         generation_config: { thinking_level: "low" },
         response_format: {
@@ -705,6 +783,811 @@ async function startServer() {
     }
   });
 
+  // 6. Custom Live Interview Generator (text form + optional document photo/text)
+  app.post("/api/generate-custom-interview", async (req, res) => {
+    try {
+      const interviewType =
+        typeof req.body?.interviewType === "string" && req.body.interviewType.trim()
+          ? req.body.interviewType.trim().slice(0, 80)
+          : "Job Interview";
+      const jobRole =
+        typeof req.body?.jobRole === "string" ? req.body.jobRole.trim().slice(0, 120) : "";
+      const organization =
+        typeof req.body?.organization === "string" ? req.body.organization.trim().slice(0, 120) : "";
+      const topic =
+        typeof req.body?.topic === "string" ? req.body.topic.trim().slice(0, 160) : "";
+      const difficulty =
+        req.body?.difficulty === "Beginner" || req.body?.difficulty === "Advanced"
+          ? req.body.difficulty
+          : "Intermediate";
+      const durationMinutes = Math.max(
+        5,
+        Math.min(30, Number(req.body?.durationMinutes) || 10)
+      );
+      const personalityChoice =
+        req.body?.personality === "formal" || req.body?.personality === "friendly"
+          ? req.body.personality
+          : "auto";
+      const documentText =
+        typeof req.body?.documentText === "string"
+          ? req.body.documentText.trim().slice(0, 5000)
+          : "";
+      const imageBase64 =
+        typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
+      const mimeType =
+        typeof req.body?.mimeType === "string" ? req.body.mimeType.trim() : "image/jpeg";
+      const previousQuestions = Array.isArray(req.body?.previousQuestions)
+        ? req.body.previousQuestions
+            .filter((x: unknown) => typeof x === "string")
+            .slice(0, 20)
+            .join(" | ")
+        : "";
+
+      const questionCount =
+        durationMinutes <= 5 ? 5 : durationMinutes <= 10 ? 8 : durationMinutes <= 15 ? 10 : 12;
+
+      const allowedMimes = ["image/jpeg", "image/png", "image/webp"];
+      const safeMime = allowedMimes.includes(mimeType) ? mimeType : "image/jpeg";
+
+      const systemInstruction =
+        "You are an expert interview designer helping Mizo learners practice realistic English interviews.\n" +
+        "Design a complete, realistic face-to-face interview tailored precisely to the user's request and any uploaded document (job advertisement, admission notice, syllabus, or resume).\n" +
+        "Language Balance Rule (~70% English / ~30% Mizo):\n" +
+        "- title, interviewerRole, greeting, questions[].q, questions[].focus, questions[].sampleAnswer, and documentSummary must be written in clear, natural English matching the requested difficulty.\n" +
+        "- summaryNote should be mostly simple English (1–2 sentences) with a brief Mizo tip only where helpful.\n" +
+        "- questions[].tipMz should be a short, helpful coaching hint in simple Mizo (with English keywords when useful).\n" +
+        `If personalityChoice is "auto", choose "formal" for Job, Visa, Army, Police, Viva Voce, Competitive/MPSC/SSC, or Scholarship interviews, and "friendly" for beginner Hostel/College warm-up practice.\n` +
+        `Generate EXACTLY ${questionCount} distinct, realistic interview questions that progress naturally from warm-up/introduction to role/document-specific questions and closing.\n` +
+        (previousQuestions
+          ? `IMPORTANT: The user asked for NEW, DIFFERENT questions. Do NOT repeat or paraphrase these previous questions: ${previousQuestions}\n`
+          : "");
+
+      const promptText =
+        `Interview Type: ${interviewType}\n` +
+        `Role / Course / Post: ${jobRole || "Not specified"}\n` +
+        `Company / Institution: ${organization || "Not specified"}\n` +
+        `Topic / Focus: ${topic || "General"}\n` +
+        `Difficulty: ${difficulty}\n` +
+        `Duration: ${durationMinutes} minutes\n` +
+        `Personality Request: ${personalityChoice}\n` +
+        (documentText
+          ? `\nUploaded Document Text (Job ad / Notice / Syllabus / Resume):\n"""\n${documentText}\n"""\n`
+          : "") +
+        (imageBase64
+          ? "\nAn image of a document (job advertisement, admission notice, syllabus, or resume) is attached. Read it carefully, summarize key facts into documentSummary, and tailor your interview questions directly to it."
+          : "");
+
+      const ai = getGeminiClient();
+      const inputPayload = imageBase64
+        ? [
+            { type: "image" as const, mime_type: safeMime, data: imageBase64 },
+            { type: "text" as const, text: promptText },
+          ]
+        : promptText;
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-helium",
+        store: false,
+        system_instruction: systemInstruction,
+        input: inputPayload,
+        generation_config: { thinking_level: "low" },
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              interviewerPersona: { type: "string", enum: ["formal", "friendly"] },
+              interviewerRole: { type: "string" },
+              greeting: { type: "string" },
+              summaryNote: { type: "string" },
+              documentSummary: { type: "string" },
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    q: { type: "string" },
+                    focus: { type: "string" },
+                    sampleAnswer: { type: "string" },
+                    tipMz: { type: "string" },
+                  },
+                  required: ["q", "focus", "sampleAnswer", "tipMz"],
+                },
+              },
+            },
+            required: [
+              "title",
+              "interviewerPersona",
+              "interviewerRole",
+              "greeting",
+              "summaryNote",
+              "questions",
+            ],
+          },
+        },
+      });
+
+      const jsonText = interaction.output_text?.trim();
+      if (!jsonText) {
+        return res.status(502).json({ error: "Could not generate interview. Please try again." });
+      }
+      const parsed = JSON.parse(jsonText);
+      const finalPersona =
+        personalityChoice === "formal" || personalityChoice === "friendly"
+          ? personalityChoice
+          : parsed.interviewerPersona === "friendly"
+          ? "friendly"
+          : "formal";
+
+      return res.json({
+        ...parsed,
+        personality: finalPersona,
+        interviewType,
+        jobRole,
+        organization,
+        topic,
+        difficulty,
+        durationMinutes,
+      });
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // 7. Register a Custom Interview config for the Live Voice WebSocket session
+  app.post("/api/custom-live-session", (req, res) => {
+    pruneCustomSessions();
+    const b = req.body || {};
+    const questions = Array.isArray(b.questions)
+      ? b.questions
+          .filter((item: unknown) => item && typeof (item as { q?: unknown }).q === "string")
+          .slice(0, 16)
+          .map((item: { q: string; focus?: string }) => ({
+            q: item.q.slice(0, 300),
+            focus: typeof item.focus === "string" ? item.focus.slice(0, 100) : "",
+          }))
+      : [];
+
+    if (questions.length === 0) {
+      return res.status(400).json({ error: "Interview questions are missing." });
+    }
+
+    const sessionId = `ci-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    customSessions.set(sessionId, {
+      title: typeof b.title === "string" ? b.title.slice(0, 140) : "Custom Interview",
+      interviewType: typeof b.interviewType === "string" ? b.interviewType.slice(0, 80) : "Interview",
+      jobRole: typeof b.jobRole === "string" ? b.jobRole.slice(0, 120) : "",
+      organization: typeof b.organization === "string" ? b.organization.slice(0, 120) : "",
+      topic: typeof b.topic === "string" ? b.topic.slice(0, 160) : "",
+      difficulty: typeof b.difficulty === "string" ? b.difficulty : "Intermediate",
+      durationMinutes: Math.max(5, Math.min(30, Number(b.durationMinutes) || 10)),
+      personality: b.personality === "friendly" ? "friendly" : "formal",
+      interviewerRole:
+        typeof b.interviewerRole === "string" ? b.interviewerRole.slice(0, 120) : "Interviewer",
+      greeting:
+        typeof b.greeting === "string"
+          ? b.greeting.slice(0, 220)
+          : "Good morning Jacob, please take your seat.",
+      documentSummary:
+        typeof b.documentSummary === "string" ? b.documentSummary.slice(0, 1500) : undefined,
+      questions,
+      createdAt: Date.now(),
+    });
+
+    return res.json({ sessionId });
+  });
+
+  // 8. Unified AI Content Generator for every section in the app
+  app.post("/api/generate-content", async (req, res) => {
+    try {
+      const contentType =
+        typeof req.body?.contentType === "string" ? req.body.contentType.trim() : "";
+      const topic =
+        typeof req.body?.topic === "string" ? req.body.topic.trim().slice(0, 200) : "";
+      const level =
+        req.body?.level === "Easy" || req.body?.level === "Advanced"
+          ? req.body.level
+          : "Medium";
+      const rawQty = Number(req.body?.quantity);
+      const quantity = Math.max(1, Math.min(15, Number.isFinite(rawQty) && rawQty > 0 ? Math.round(rawQty) : 5));
+      const context =
+        typeof req.body?.context === "string" ? req.body.context.trim().slice(0, 300) : "";
+      const previousItems = Array.isArray(req.body?.previousItems)
+        ? req.body.previousItems
+            .filter((x: unknown) => typeof x === "string" && x.trim().length > 0)
+            .slice(0, 40)
+            .map((s: string) => s.slice(0, 120))
+        : [];
+
+      const allowedTypes = [
+        "grammar_lesson",
+        "grammar_quiz",
+        "svo_sentences",
+        "pos_exercises",
+        "vocabulary",
+        "sentences",
+        "story",
+        "dialogue",
+        "speaking_practice",
+        "listening_practice",
+        "writing_topics",
+        "essay",
+        "letter",
+        "spelling_exercises",
+        "test",
+        "interview_questions",
+        "interview_tips",
+      ];
+      if (!allowedTypes.includes(contentType)) {
+        return res.status(400).json({ error: "Invalid content type requested." });
+      }
+
+      const levelGuide =
+        level === "Easy"
+          ? "Easy / Beginner level: very simple words, short sentences (5–9 words), clear everyday grammar."
+          : level === "Advanced"
+          ? "Advanced level: rich vocabulary, natural complex structures, competitive exam or professional tone."
+          : "Medium / Intermediate level: natural everyday English, clear practical phrasing.";
+
+      const avoidBlock =
+        previousItems.length > 0
+          ? `\nIMPORTANT — DO NOT REPEAT OR PARAPHRASE any of these previous items:\n- ${previousItems.join("\n- ")}\n`
+          : "";
+
+      const baseSystem =
+        "You are Jacob, a practical English teacher helping Mizo speakers learn English.\n" +
+        "Language Balance Rule (~70% simple English / ~30% Mizo):\n" +
+        "- Keep all titles, instructions, examples, sentences, stories, dialogues, essays, letters, and quiz questions in clear, natural English.\n" +
+        "- Use natural Duhlian Mizo ONLY for word meanings, brief explanations of difficult grammar/rules, and short coaching tips.\n" +
+        "- Do NOT translate every full English sentence into Mizo unless a field specifically asks for 'mizo' meaning or brief 'mz' note.\n" +
+        `Target difficulty: ${level} — ${levelGuide}\n` +
+        (context ? `Extra context: ${context}\n` : "") +
+        avoidBlock;
+
+      const userTopic = topic || "Useful everyday English for students and young adults";
+
+      let prompt = "";
+      let schema: Record<string, unknown> = {};
+
+      switch (contentType) {
+        case "grammar_lesson":
+          prompt = `Create 1 complete, easy-to-follow English grammar lesson on the topic: "${userTopic}". Include 5 examples, 3 common mistakes to avoid (with Mizo reason), 5 key words (English + Mizo meaning), and EXACTLY ${Math.max(3, Math.min(10, quantity))} multiple-choice quiz questions.`;
+          schema = {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              titleMz: { type: "string" },
+              level: { type: "string", enum: ["Easy", "Medium", "Advanced"] },
+              ruleSummary: { type: "string" },
+              explanationMz: { type: "string" },
+              keyWords: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { en: { type: "string" }, mz: { type: "string" } },
+                  required: ["en", "mz"],
+                },
+              },
+              examples: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { en: { type: "string" }, mz: { type: "string" } },
+                  required: ["en", "mz"],
+                },
+              },
+              commonMistakes: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    wrong: { type: "string" },
+                    right: { type: "string" },
+                    reasonMz: { type: "string" },
+                  },
+                  required: ["wrong", "right", "reasonMz"],
+                },
+              },
+              quiz: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    q: { type: "string" },
+                    options: { type: "array", items: { type: "string" } },
+                    answer: { type: "integer" },
+                    explainMz: { type: "string" },
+                  },
+                  required: ["q", "options", "answer", "explainMz"],
+                },
+              },
+            },
+            required: ["title", "titleMz", "level", "ruleSummary", "explanationMz", "keyWords", "examples", "commonMistakes", "quiz"],
+          };
+          break;
+
+        case "grammar_quiz":
+          prompt = `Generate EXACTLY ${quantity} fresh multiple-choice grammar quiz questions on: "${userTopic}". Each question must have 4 options, 0-based 'answer' index (0–3), and a brief explanation (explainMz) in simple English with a short Mizo note if helpful.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    q: { type: "string" },
+                    options: { type: "array", items: { type: "string" } },
+                    answer: { type: "integer" },
+                    explainMz: { type: "string" },
+                  },
+                  required: ["q", "options", "answer", "explainMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "svo_sentences":
+          prompt = `Generate EXACTLY ${quantity} fresh English sentences tagged word-by-word/phrase-by-phrase for S+V+O practice on the topic: "${userTopic}". Allowed token roles: "S", "V", "O", "Adj", "Place", "Time". Allowed patterns: "S + V", "S + V + O", "S + V + Adjective", "S + V + O + Place + Time". Provide a short Mizo meaning in 'mz'.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    pattern: { type: "string" },
+                    mz: { type: "string" },
+                    tokens: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          text: { type: "string" },
+                          role: { type: "string", enum: ["S", "V", "O", "Adj", "Place", "Time"] },
+                        },
+                        required: ["text", "role"],
+                      },
+                    },
+                  },
+                  required: ["pattern", "mz", "tokens"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "pos_exercises":
+          prompt = `Generate fresh Parts of Speech practice for "${userTopic}" (e.g., Noun, Verb, Adjective, etc.): EXACTLY ${quantity} clear example sentences (each with the target word in 'word', sentence in 'en', and brief Mizo note in 'mz') plus 3 multiple-choice quiz questions.`;
+          schema = {
+            type: "object",
+            properties: {
+              examples: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    word: { type: "string" },
+                    en: { type: "string" },
+                    mz: { type: "string" },
+                  },
+                  required: ["word", "en", "mz"],
+                },
+              },
+              quiz: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    q: { type: "string" },
+                    options: { type: "array", items: { type: "string" } },
+                    answer: { type: "integer" },
+                    explainMz: { type: "string" },
+                  },
+                  required: ["q", "options", "answer", "explainMz"],
+                },
+              },
+            },
+            required: ["examples", "quiz"],
+          };
+          break;
+
+        case "vocabulary":
+          prompt = `Generate EXACTLY ${quantity} fresh, useful English vocabulary words about: "${userTopic}". Include easy pronunciation guide, part of speech, accurate Mizo meaning, one natural English example sentence, and a short Mizo note/translation for the example.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    word: { type: "string" },
+                    pronunciation: { type: "string" },
+                    partOfSpeech: { type: "string" },
+                    mizo: { type: "string" },
+                    exampleEn: { type: "string" },
+                    exampleMz: { type: "string" },
+                  },
+                  required: ["word", "pronunciation", "partOfSpeech", "mizo", "exampleEn", "exampleMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "sentences":
+          prompt = `Generate EXACTLY ${quantity} natural, practical English sentences for: "${userTopic}". Include a short Mizo meaning/note in 'mz' and one brief usage tip in 'tipMz'.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    en: { type: "string" },
+                    mz: { type: "string" },
+                    tipMz: { type: "string" },
+                  },
+                  required: ["en", "mz", "tipMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "story":
+          prompt = `Write EXACTLY ${Math.min(3, quantity)} engaging English short story/stories on: "${userTopic}". Each story should have 3–4 readable paragraphs, a short moral/lesson, 5 key vocabulary words with Mizo meanings, and 3 comprehension quiz questions (0-based answer index 0–3).`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    level: { type: "string" },
+                    paragraphs: { type: "array", items: { type: "string" } },
+                    moral: { type: "string" },
+                    vocab: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: { word: { type: "string" }, mizo: { type: "string" } },
+                        required: ["word", "mizo"],
+                      },
+                    },
+                    questions: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          q: { type: "string" },
+                          options: { type: "array", items: { type: "string" } },
+                          answer: { type: "integer" },
+                          explainMz: { type: "string" },
+                        },
+                        required: ["q", "options", "answer", "explainMz"],
+                      },
+                    },
+                  },
+                  required: ["title", "level", "paragraphs", "moral", "vocab", "questions"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "dialogue":
+          prompt = `Write EXACTLY ${Math.min(3, quantity)} realistic two-person English dialogue(s) about: "${userTopic}". Each dialogue should have 6–10 natural alternating lines, 4 useful key phrases with Mizo meanings, and a short speaking practice prompt.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    setting: { type: "string" },
+                    lines: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          speaker: { type: "string" },
+                          text: { type: "string" },
+                          noteMz: { type: "string" },
+                        },
+                        required: ["speaker", "text"],
+                      },
+                    },
+                    keyPhrases: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: { phrase: { type: "string" }, mizo: { type: "string" } },
+                        required: ["phrase", "mizo"],
+                      },
+                    },
+                    practicePrompt: { type: "string" },
+                  },
+                  required: ["title", "setting", "lines", "keyPhrases", "practicePrompt"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "speaking_practice":
+          prompt = `Generate EXACTLY ${quantity} fresh speaking practice items (1-minute topic, shadowing sentence, or real-life mission depending on context) for: "${userTopic}". Provide English 'title', English 'prompt' or sentence to speak, brief Mizo hint/meaning in 'mz', natural 'sampleScript' in English, and short coaching 'tipMz'.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    prompt: { type: "string" },
+                    mz: { type: "string" },
+                    sampleScript: { type: "string" },
+                    tipMz: { type: "string" },
+                  },
+                  required: ["title", "prompt", "mz", "sampleScript", "tipMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "listening_practice":
+          prompt = `Generate EXACTLY ${quantity} fresh English listening/dictation sentences about: "${userTopic}". Keep each sentence clear and speakable aloud. Include 'text' (English sentence), 'mizo' (concise Mizo meaning), and 'tipMz' (pronunciation/listening clue).`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    text: { type: "string" },
+                    mizo: { type: "string" },
+                    tipMz: { type: "string" },
+                  },
+                  required: ["text", "mizo", "tipMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "writing_topics":
+          prompt = `Generate EXACTLY ${quantity} fresh writing practice prompts/topics about: "${userTopic}". Each item should include 'title' (short English title), 'hintMz' (brief Mizo meaning or instruction), 'words' (3–5 helpful English keywords), 'sampleEn' (short sample sentence or starter), and 'guideMz' (1-sentence tip).`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    hintMz: { type: "string" },
+                    words: { type: "array", items: { type: "string" } },
+                    sampleEn: { type: "string" },
+                    guideMz: { type: "string" },
+                  },
+                  required: ["title", "hintMz", "words", "sampleEn", "guideMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "essay":
+          prompt = `Write EXACTLY ${Math.min(3, quantity)} structured English essay(s) on: "${userTopic}". Each essay must have 'title', 'titleMz' (short Mizo meaning), 'introduction', 'body', 'conclusion', 'mizoExplain' (short study note), and 4 keyVocab items (en + mz).`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    titleMz: { type: "string" },
+                    introduction: { type: "string" },
+                    body: { type: "string" },
+                    conclusion: { type: "string" },
+                    mizoExplain: { type: "string" },
+                    keyVocab: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: { en: { type: "string" }, mz: { type: "string" } },
+                        required: ["en", "mz"],
+                      },
+                    },
+                  },
+                  required: ["title", "titleMz", "introduction", "body", "conclusion", "mizoExplain", "keyVocab"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "letter":
+          prompt = `Write EXACTLY ${Math.min(3, quantity)} ready-to-use English letter(s) or formal application(s) for: "${userTopic}". Include 'title', 'subject', 'tone' ("Formal" or "Informal"), full formatted 'body', 4 useful 'keyPhrases' (en + mz), and a brief 'tipMz'.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    subject: { type: "string" },
+                    tone: { type: "string" },
+                    body: { type: "string" },
+                    keyPhrases: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: { en: { type: "string" }, mz: { type: "string" } },
+                        required: ["en", "mz"],
+                      },
+                    },
+                    tipMz: { type: "string" },
+                  },
+                  required: ["title", "subject", "tone", "body", "keyPhrases", "tipMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "spelling_exercises":
+          prompt = `Generate EXACTLY ${quantity} fresh commonly misspelled English word drills related to: "${userTopic}". Each item has 'wrong', 'right', and a short memory tip in 'tipMz'.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    wrong: { type: "string" },
+                    right: { type: "string" },
+                    tipMz: { type: "string" },
+                  },
+                  required: ["wrong", "right", "tipMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "test":
+          prompt = `Generate a complete English practice test on: "${userTopic}" with EXACTLY ${Math.max(5, Math.min(15, quantity))} multiple-choice questions. Include 'title', 'subtitle', 'durationMinutes' (reasonable integer like 5–15), and 'questions' where each has 'section', 'q', 4 'options', 0-based 'answer' (0–3), 'category' ("grammar"|"vocabulary"|"pronunciation"|"spelling"), and 'explainMz'.`;
+          schema = {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              subtitle: { type: "string" },
+              durationMinutes: { type: "integer" },
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    section: { type: "string" },
+                    q: { type: "string" },
+                    options: { type: "array", items: { type: "string" } },
+                    answer: { type: "integer" },
+                    category: { type: "string", enum: ["grammar", "vocabulary", "pronunciation", "spelling"] },
+                    explainMz: { type: "string" },
+                  },
+                  required: ["section", "q", "options", "answer", "category", "explainMz"],
+                },
+              },
+            },
+            required: ["title", "subtitle", "durationMinutes", "questions"],
+          };
+          break;
+
+        case "interview_questions":
+          prompt = `Generate EXACTLY ${quantity} fresh, realistic interview questions and strong sample answers for: "${userTopic}". Allowed category values: "Hostel", "College", "Job". Put the English question in 'question', short sample answer in 'answer', and concise Mizo coaching tip in 'tipMz'.`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    category: { type: "string" },
+                    question: { type: "string" },
+                    answer: { type: "string" },
+                    tipMz: { type: "string" },
+                  },
+                  required: ["category", "question", "answer", "tipMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+
+        case "interview_tips":
+          prompt = `Generate EXACTLY ${quantity} practical English mistake corrections / speaking tips for: "${userTopic}". Each item has 'wrong', 'right', and concise 'explainMz' (mostly simple English with brief Mizo clarity).`;
+          schema = {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    wrong: { type: "string" },
+                    right: { type: "string" },
+                    explainMz: { type: "string" },
+                  },
+                  required: ["wrong", "right", "explainMz"],
+                },
+              },
+            },
+            required: ["items"],
+          };
+          break;
+      }
+
+      const ai = getGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: "gemini-helium",
+        store: false,
+        system_instruction: baseSystem,
+        input: prompt,
+        generation_config: { thinking_level: "low" },
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema,
+        },
+      });
+
+      const jsonText = interaction.output_text?.trim();
+      if (!jsonText) {
+        return res.status(502).json({ error: "Could not generate content. Please try again." });
+      }
+      return res.json(JSON.parse(jsonText));
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -742,6 +1625,11 @@ async function startServer() {
     const interviewType = reqUrl.searchParams.get("type") || "Job";
     const interviewStyle = reqUrl.searchParams.get("style") || "practice";
     const gender = reqUrl.searchParams.get("gender") || "female";
+    const sessionId = reqUrl.searchParams.get("sessionId") || "";
+    const customConfig =
+      mode === "custom_interview" && sessionId
+        ? customSessions.get(sessionId) || null
+        : null;
 
     const cfg = buildLiveSystemInstruction({
       mode,
@@ -749,6 +1637,7 @@ async function startServer() {
       interviewType,
       interviewStyle,
       gender,
+      customConfig,
     });
 
     let sessionClosed = false;

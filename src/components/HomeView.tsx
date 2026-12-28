@@ -144,8 +144,8 @@ export function HomeView({
 
   const lessonDone = progress.completedLessons.includes(nextLesson.id);
   const reminderLabel = progress.dailyReminderEnabled
-    ? `Nitin dar ${progress.dailyReminderTime}-ah`
-    : "Inhrilh hriatna (off)";
+    ? `Daily at ${progress.dailyReminderTime}`
+    : "Reminder off";
 
   const handleToggleReminder = async () => {
     const nextEnabled = !progress.dailyReminderEnabled;
@@ -166,13 +166,13 @@ export function HomeView({
         <div className="p-6 sm:p-8 lg:col-span-7 flex flex-col justify-between">
           <div>
             <p className="text-sm font-medium text-[#1B5E4B] mb-2">
-              Chibai! · Vawiin zir tur (Minute 15)
+              Welcome! · Today&apos;s 15-Minute Lesson
             </p>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#14211D] leading-tight">
-              English tawng thiam takin zir rawh
+              Think and speak English with confidence
             </h1>
             <p className="mt-3 text-base text-[#4E5D57] leading-relaxed max-w-xl">
-              Nitin minute 15 chauh pe la, Mizo tawnga hrilhfiahna awlsam tak nen grammar, thu thar, leh interview i thiam mai ang.
+              Study just 15 minutes daily in simple English—with helpful Mizo meanings and explanations whenever you need them.
             </p>
           </div>
 
@@ -182,7 +182,7 @@ export function HomeView({
               onClick={() => onOpenLesson(nextLesson.id)}
               className="min-h-[50px] px-6 rounded-xl bg-[#1B5E4B] text-white font-semibold text-base inline-flex items-center justify-center gap-2 hover:bg-[#14493A] active:scale-[0.98] transition cursor-pointer whitespace-nowrap"
             >
-              <span>Lesson {nextLesson.id} tan rawh</span>
+              <span>Start Lesson {nextLesson.id}</span>
               <ArrowRight className="w-4.5 h-4.5" />
             </button>
 
@@ -191,7 +191,7 @@ export function HomeView({
               onClick={() => onNavigate("words", "today")}
               className="min-h-[50px] px-5 rounded-xl bg-[#EEF1EC] text-[#14211D] font-medium text-base inline-flex items-center justify-center hover:bg-[#E1E6DF] transition cursor-pointer whitespace-nowrap"
             >
-              Thu thar 5 zir rawh
+              Learn 5 New Words
             </button>
 
             {!isInstalled && isInstallable && (
@@ -236,18 +236,18 @@ export function HomeView({
           <p className="text-2xl sm:text-3xl font-bold text-[#14211D] font-display tabular-nums">
             {progress.streakCount}
           </p>
-          <p className="text-xs text-[#6C7B75] mt-0.5">ni a zawnin</p>
+          <p className="text-xs text-[#6C7B75] mt-0.5">days in a row</p>
         </div>
 
         <div className="rounded-2xl bg-white border border-[#DFE4DE] p-4 sm:p-5">
           <div className="flex items-center gap-1.5 text-xs sm:text-sm text-[#4E5D57] mb-1">
             <BookOpen className="w-4 h-4 text-[#1B5E4B] shrink-0" />
-            <span>Thu thar</span>
+            <span>Words</span>
           </div>
           <p className="text-2xl sm:text-3xl font-bold text-[#14211D] font-display tabular-nums">
             {wordsLearnedCount}
           </p>
-          <p className="text-xs text-[#6C7B75] mt-0.5">thiam tawh ({dueRevisionCount} ennawn)</p>
+          <p className="text-xs text-[#6C7B75] mt-0.5">learned ({dueRevisionCount} due)</p>
         </div>
 
         <div className="rounded-2xl bg-white border border-[#DFE4DE] p-4 sm:p-5">
@@ -258,7 +258,7 @@ export function HomeView({
           <p className="text-2xl sm:text-3xl font-bold text-[#14211D] font-display tabular-nums">
             {progress.completedLessons.length}/{GRAMMAR_LESSONS.length}
           </p>
-          <p className="text-xs text-[#6C7B75] mt-0.5">lesson zawh tawh</p>
+          <p className="text-xs text-[#6C7B75] mt-0.5">lessons done</p>
         </div>
       </section>
 
@@ -273,8 +273,8 @@ export function HomeView({
               </p>
               <h2 className="text-lg sm:text-xl font-bold text-[#14211D] mt-0.5">
                 {weakest
-                  ? `Tunah ${weakest.labelMz} zir tam deuh ang`
-                  : "I zir dan atangin lesson a siamrem zel ang"}
+                  ? `Focus on ${weakest.labelMz} today`
+                  : "Your daily lessons adapt to your progress"}
               </h2>
             </div>
             <button
@@ -291,13 +291,13 @@ export function HomeView({
           {strongest && weakest ? (
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-2xl bg-white p-3.5">
-                <p className="text-xs text-[#6C7B75]">I thiamna ber (Strength)</p>
+                <p className="text-xs text-[#6C7B75]">Strongest Skill</p>
                 <p className="text-sm font-bold text-[#1B5E4B] mt-0.5">
                   {strongest.labelMz} · {strongest.avg}%
                 </p>
               </div>
               <div className="rounded-2xl bg-white p-3.5">
-                <p className="text-xs text-[#6C7B75]">Zir belh ngai (Focus)</p>
+                <p className="text-xs text-[#6C7B75]">Needs Practice</p>
                 <p className="text-sm font-bold text-[#B45309] mt-0.5">
                   {weakest.labelMz} · {weakest.avg}%
                 </p>
@@ -305,7 +305,7 @@ export function HomeView({
             </div>
           ) : (
             <p className="text-sm text-[#2D5A4C]">
-              Grammar quiz, Exam mode, Writing check, emaw Shadowing han ti chhin la — i chakna leh chak lohna hriain vawiin zir tur a rawn pe nghal ang che.
+              Try a Grammar quiz, Exam, Writing check, or Shadowing drill so your coach can track strengths and focus areas.
             </p>
           )}
 
@@ -339,7 +339,7 @@ export function HomeView({
           <div className="space-y-2">
             <p className="text-xs font-semibold text-[#1B5E4B] inline-flex items-center gap-1.5">
               <Target className="w-4 h-4" />
-              <span>Vawiin Real-Life Mission</span>
+              <span>Today&apos;s Real-Life Mission</span>
             </p>
             <h2 className="text-lg font-bold text-[#14211D]">{todayMission.title}</h2>
             <p className="text-sm text-[#4E5D57]">{todayMission.taskMz}</p>
@@ -359,7 +359,7 @@ export function HomeView({
               }`}
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{missionDone ? "Zawh tawh!" : "Mission ka zo e"}</span>
+              <span>{missionDone ? "Completed!" : "Mark Completed"}</span>
             </button>
             <button
               type="button"
@@ -377,10 +377,10 @@ export function HomeView({
         <section className="lg:col-span-7 rounded-3xl bg-white border border-[#DFE4DE] p-6">
           <div className="flex items-baseline justify-between gap-2 pb-4 border-b border-[#E6EBE5]">
             <h2 className="text-xl font-semibold text-[#14211D]">
-              Vawiin minute 15 plan
+              Today&apos;s 15-Minute Plan
             </h2>
             <span className="text-xs text-[#6C7B75] whitespace-nowrap">
-              Step 3 chauh
+              3 easy steps
             </span>
           </div>
 
@@ -393,13 +393,13 @@ export function HomeView({
             >
               <div>
                 <p className="text-base font-semibold text-[#14211D]">
-                  1. Thu thar 5 zir (Day {todayDayNum})
+                  1. Learn 5 New Words (Day {todayDayNum})
                 </p>
                 <p className="text-sm text-[#4E5D57] mt-0.5">
                   {todayWords.map((w) => w.word).join(", ")}
                 </p>
                 <p className="text-xs text-[#6C7B75] mt-1 tabular-nums">
-                  {todayWordsDone}/5 zawh · Minute 5
+                  {todayWordsDone}/5 done · 5 min
                 </p>
               </div>
               <ArrowRight className="w-5 h-5 text-[#1B5E4B] shrink-0" />
@@ -417,7 +417,7 @@ export function HomeView({
                 </p>
                 <p className="text-sm text-[#4E5D57] mt-0.5">{nextLesson.titleMz}</p>
                 <p className="text-xs text-[#6C7B75] mt-1">
-                  {lessonDone ? "Zawh tawh" : "La zawh lo"} · Quiz zawhna 10 · Minute 6
+                  {lessonDone ? "Completed" : "Not finished"} · 10 quiz Qs · 6 min
                 </p>
               </div>
               <ArrowRight className="w-5 h-5 text-[#1B5E4B] shrink-0" />
@@ -428,10 +428,10 @@ export function HomeView({
               <div className="flex items-center justify-between gap-2 mb-3">
                 <div>
                   <p className="text-base font-semibold text-[#14211D]">
-                    3. Tawngkam 5 sawi chhuak rawh
+                    3. Speak 5 Sentences Aloud
                   </p>
                   <p className="text-xs text-[#6C7B75]">
-                    Ngaithla la, ring takin sawi ve rawh · Minute 4
+                    Tap to listen, then repeat aloud · 4 min
                   </p>
                 </div>
                 <button
@@ -439,7 +439,7 @@ export function HomeView({
                   onClick={() => onNavigate("speak", "listen")}
                   className="text-sm font-medium text-[#1B5E4B] hover:underline whitespace-nowrap cursor-pointer"
                 >
-                  A dang en rawh
+                  Practice more
                 </button>
               </div>
 
@@ -453,7 +453,6 @@ export function HomeView({
                   >
                     <div>
                       <p className="text-sm font-semibold text-[#14211D]">{s.en}</p>
-                      <p className="text-xs text-[#4E5D57] mt-0.5">{s.mz}</p>
                     </div>
                     <Volume2 className="w-4.5 h-4.5 text-[#1B5E4B] shrink-0" />
                   </button>
@@ -468,7 +467,7 @@ export function HomeView({
           {/* Quick Learning Tools */}
           <section className="rounded-3xl bg-white border border-[#DFE4DE] p-6">
             <h2 className="text-xl font-semibold text-[#14211D] pb-4 border-b border-[#E6EBE5]">
-              Zirna pui dangte
+              Quick Learning Tools
             </h2>
             <div className="grid grid-cols-2 gap-3 pt-4">
               <button
@@ -577,13 +576,37 @@ export function HomeView({
 
               <button
                 type="button"
+                onClick={() => onNavigate("speak", "stories")}
+                className="rounded-2xl bg-[#E8F2EE] border border-[#CFE1D9] hover:border-[#1B5E4B] p-4 text-left transition cursor-pointer min-h-[96px] flex flex-col justify-between"
+              >
+                <MessageSquareText className="w-5 h-5 text-[#1B5E4B]" />
+                <div>
+                  <p className="text-sm font-semibold text-[#14211D]">Stories &amp; Dialogues</p>
+                  <p className="text-xs text-[#2D5A4C]">AI read &amp; roleplay</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate("interview", "custom")}
+                className="rounded-2xl bg-[#E8F2EE] border border-[#CFE1D9] hover:border-[#1B5E4B] p-4 text-left transition cursor-pointer min-h-[96px] flex flex-col justify-between"
+              >
+                <Sparkles className="w-5 h-5 text-[#1B5E4B]" />
+                <div>
+                  <p className="text-sm font-semibold text-[#14211D]">Custom Interview</p>
+                  <p className="text-xs text-[#2D5A4C]">Any role or resume</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onNavigate("speak", "tips")}
                 className="rounded-2xl bg-[#F6F7F5] hover:bg-[#E8F2EE] p-4 text-left transition cursor-pointer min-h-[96px] flex flex-col justify-between col-span-2"
               >
                 <Lightbulb className="w-5 h-5 text-[#B45309]" />
                 <div>
                   <p className="text-sm font-semibold text-[#14211D]">Tips &amp; Tricks</p>
-                  <p className="text-xs text-[#4E5D57]">Tihsual thin &amp; interview tips</p>
+                  <p className="text-xs text-[#4E5D57]">Common mistakes &amp; interview tips</p>
                 </div>
               </button>
             </div>
@@ -595,7 +618,7 @@ export function HomeView({
               <div>
                 <h2 className="text-base font-semibold text-[#14211D] flex items-center gap-2">
                   <Bell className="w-4.5 h-4.5 text-[#1B5E4B]" />
-                  <span>Nitin inhrilh hriatna (Reminder)</span>
+                  <span>Daily Study Reminder</span>
                 </h2>
                 <p className="text-xs text-[#4E5D57] mt-1">{reminderLabel}</p>
               </div>
@@ -614,7 +637,7 @@ export function HomeView({
 
             <div className="mt-4 flex items-center justify-between gap-3 pt-4 border-t border-[#EEF1EC]">
               <label htmlFor="reminder-time" className="text-sm text-[#4E5D57]">
-                Hun thlang rawh
+                Choose time
               </label>
               <input
                 id="reminder-time"
@@ -627,8 +650,8 @@ export function HomeView({
 
             <p className="mt-3 text-xs text-[#6C7B75]">
               {isOnline
-                ? "Grammar leh thu thar zawng zawng hi offline pawn a hman theih."
-                : "Offline Mode — Grammar leh thu thar zawng zawng i la zir zel thei."}
+                ? "All grammar lessons and words work offline too."
+                : "Offline Mode — All saved lessons and words are ready."}
             </p>
           </section>
 
@@ -640,10 +663,10 @@ export function HomeView({
           >
             <p className="text-sm font-semibold text-[#14493A] flex items-center gap-2">
               <MessageSquareText className="w-4 h-4 shrink-0" />
-              <span>Live Voice Conversation hawn rawh</span>
+              <span>Start Live Voice Conversation</span>
             </p>
             <p className="text-xs text-[#2D5A4C] mt-1.5 leading-relaxed">
-              AI nen voice call ang maia inbiakna — Mizo hint, live subtitles, leh full report nen. Hmet la tan nghal rawh!
+              Talk face-to-face with an AI friend or interviewer with live subtitles, Mizo help hints, and a score report.
             </p>
           </button>
         </div>
