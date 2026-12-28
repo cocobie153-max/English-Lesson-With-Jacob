@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
   Camera,
   CameraOff,
   CheckCircle2,
@@ -11,10 +10,12 @@ import {
   PhoneOff,
   RotateCcw,
   ScanFace,
+  Send,
+  Volume2,
 } from "lucide-react";
 import type { BodyLanguageResult, CustomInterview, LiveReport } from "../types";
 import { fetchAIWithResilience } from "../utils/aiClient";
-import { getOfflineLiveReport } from "../data/offlineBank";
+import { getOfflineLiveReport, getOfflineLiveTurn } from "../data/offlineBank";
 import {
   AvatarFace,
   type AvatarExpression,
@@ -43,35 +44,62 @@ interface LiveVoiceSessionProps {
   onReportReady?: (report: LiveReport) => void;
 }
 
-function pcmFloatToBase64(float32: Float32Array): string {
-  const buf = new ArrayBuffer(float32.length * 2);
-  const view = new DataView(buf);
-  for (let i = 0; i < float32.length; i += 1) {
-    const s = Math.max(-1, Math.min(1, float32[i]));
-    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
+interface LiveTurnResponse {
+  reply: string;
+  mizo: string;
+  expression?: AvatarExpression;
+  done?: boolean;
 }
 
-function base64ToFloat32(base64: string): Float32Array {
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    bytes[i] = bin.charCodeAt(i);
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+function pickBrowserVoice(gender: AvatarGender): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  const english = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
+  const pool = english.length > 0 ? english : voices;
+
+  const femaleHints = ["female", "samantha", "karen", "moira", "zira", "victoria", "fiona", "tessa", "aria", "jenny", "google uk english female"];
+  const maleHints = ["male", "daniel", "david", "alex", "fred", "mark", "guy", "rishi", "google uk english male"];
+  const hints = gender === "female" ? femaleHints : maleHints;
+
+  for (const h of hints) {
+    const found = pool.find((v) => v.name.toLowerCase().includes(h));
+    if (found) return found;
   }
-  const view = new DataView(bytes.buffer);
-  const count = Math.floor(bytes.length / 2);
-  const out = new Float32Array(count);
-  for (let i = 0; i < count; i += 1) {
-    out[i] = view.getInt16(i * 2, true) / 0x8000;
-  }
-  return out;
+  return pool.find((v) => v.lang === "en-IN" || v.lang === "en-GB" || v.lang === "en-US") || pool[0];
 }
 
 function detectExpressionFromText(text: string): AvatarExpression {
@@ -80,8 +108,7 @@ function detectExpressionFromText(text: string): AvatarExpression {
     lower.includes("repeat that") ||
     lower.includes("say that again") ||
     lower.includes("didn't catch") ||
-    lower.includes("unclear") ||
-    lower.includes("sorry, i didn't")
+    lower.includes("unclear")
   ) {
     return "confused";
   }
@@ -97,11 +124,9 @@ function detectExpressionFromText(text: string): AvatarExpression {
     lower.includes("great") ||
     lower.includes("good job") ||
     lower.includes("well done") ||
-    lower.includes("nice") ||
     lower.includes("thank you") ||
     lower.includes("wonderful") ||
-    lower.includes("happy") ||
-    lower.includes("tha lutuk")
+    lower.includes("happy")
   ) {
     return "smile";
   }
@@ -121,8 +146,7 @@ export function LiveVoiceSession({
   onClose,
   onReportReady,
 }: LiveVoiceSessionProps) {
-  const [status, setStatus] = useState<"connecting" | "live" | "ended" | "error">("connecting");
-  const [errorMz, setErrorMz] = useState<string | null>(null);
+  const [status, setStatus] = useState<"connecting" | "live" | "ended">("connecting");
   const [muted, setMuted] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -130,37 +154,38 @@ export function LiveVoiceSession({
   const [bodyResult, setBodyResult] = useState<BodyLanguageResult | null>(null);
   const [bodyError, setBodyError] = useState<string | null>(null);
   const [aiSpeaking, setAiSpeaking] = useState(false);
+  const [aiThinking, setAiThinking] = useState(false);
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [mouthOpen, setMouthOpen] = useState(0);
   const [expression, setExpression] = useState<AvatarExpression>("greeting");
   const [turns, setTurns] = useState<LiveTurn[]>([]);
-  const [liveAiBuffer, setLiveAiBuffer] = useState("");
   const [liveUserBuffer, setLiveUserBuffer] = useState("");
+  const [typedReply, setTypedReply] = useState("");
+  const [speechSupported] = useState(() => Boolean(getSpeechRecognitionCtor()));
+  const [micNote, setMicNote] = useState<string | null>(null);
   const [silenceCount, setSilenceCount] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [report, setReport] = useState<LiveReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
-  const [reportError, setReportError] = useState<string | null>(null);
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const inputCtxRef = useRef<AudioContext | null>(null);
-  const outputCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
-  const nextStartTimeRef = useRef(0);
-  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const rafRef = useRef<number | null>(null);
+  const mouthPulseRef = useRef(0);
   const mutedRef = useRef(false);
   const aiSpeakingRef = useRef(false);
-  const aiBufferRef = useRef("");
-  const userBufferRef = useRef("");
-  const lastActivityRef = useRef(Date.now());
-  const userSpeechFadeRef = useRef<number | null>(null);
-  const hintSentForTurnRef = useRef(false);
+  const aiThinkingRef = useRef(false);
+  const statusRef = useRef<"connecting" | "live" | "ended">("connecting");
+  const mountedRef = useRef(true);
   const turnsRef = useRef<LiveTurn[]>([]);
+  const pendingTranscriptRef = useRef("");
+  const submitTimerRef = useRef<number | null>(null);
+  const lastActivityRef = useRef(Date.now());
+  const hintSentForTurnRef = useRef(false);
+  const requestTurnRef = useRef<
+    ((action: "start" | "reply" | "silence_hint" | "manual_hint" | "repeat_slow", userText?: string) => Promise<void>) | null
+  >(null);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -170,12 +195,48 @@ export function LiveVoiceSession({
     turnsRef.current = turns;
   }, [turns]);
 
-  // Attach self camera stream whenever toggled on
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
   useEffect(() => {
     if (cameraOn && videoElRef.current && camStreamRef.current) {
       videoElRef.current.srcObject = camStreamRef.current;
     }
   }, [cameraOn]);
+
+  // Preload browser voices
+  useEffect(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+      const onVoices = () => window.speechSynthesis.getVoices();
+      window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
+      return () => {
+        window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
+      };
+    }
+  }, []);
+
+  // Smooth avatar lip-sync animation while SpeechSynthesis speaks
+  useEffect(() => {
+    const tick = (ts: number) => {
+      if (aiSpeakingRef.current) {
+        const wave =
+          Math.abs(Math.sin(ts / 95)) * 0.55 +
+          Math.abs(Math.sin(ts / 155 + 1.2)) * 0.35;
+        const boost = mouthPulseRef.current;
+        mouthPulseRef.current = Math.max(0, boost - 0.08);
+        setMouthOpen(Math.min(1, 0.14 + wave + boost * 0.25));
+      } else {
+        setMouthOpen(0);
+      }
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
 
   const stopCamera = useCallback(() => {
     if (camStreamRef.current) {
@@ -187,6 +248,376 @@ export function LiveVoiceSession({
     }
     setCameraOn(false);
   }, []);
+
+  const stopRecognition = useCallback(() => {
+    if (submitTimerRef.current) {
+      window.clearTimeout(submitTimerRef.current);
+      submitTimerRef.current = null;
+    }
+    const rec = recRef.current;
+    recRef.current = null;
+    if (rec) {
+      try {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.abort();
+      } catch {
+        // ignore
+      }
+    }
+    setUserSpeaking(false);
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    aiSpeakingRef.current = false;
+    setAiSpeaking(false);
+    setMouthOpen(0);
+  }, []);
+
+  const startRecognition = useCallback(() => {
+    if (
+      !mountedRef.current ||
+      statusRef.current !== "live" ||
+      mutedRef.current ||
+      aiSpeakingRef.current ||
+      aiThinkingRef.current
+    ) {
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+    if (recRef.current) return;
+
+    try {
+      const rec = new Ctor();
+      rec.lang = "en-US";
+      rec.continuous = true;
+      rec.interimResults = true;
+      pendingTranscriptRef.current = "";
+
+      rec.onresult = (event: SpeechRecognitionEventLike) => {
+        let finalText = "";
+        let interimText = "";
+        for (let i = 0; i < event.results.length; i++) {
+          const r = event.results[i];
+          const txt = r[0]?.transcript || "";
+          if (r.isFinal) finalText += `${txt} `;
+          else interimText += `${txt} `;
+        }
+        const combined = `${finalText}${interimText}`.trim();
+        if (combined) {
+          lastActivityRef.current = Date.now();
+          hintSentForTurnRef.current = false;
+          setSilenceCount(0);
+          setUserSpeaking(true);
+          setExpression("listening");
+          pendingTranscriptRef.current = combined;
+          setLiveUserBuffer(combined);
+
+          if (submitTimerRef.current) window.clearTimeout(submitTimerRef.current);
+          // Submit smoothly after 1.5s natural pause
+          submitTimerRef.current = window.setTimeout(() => {
+            const toSend = pendingTranscriptRef.current.trim();
+            if (toSend && statusRef.current === "live" && !aiThinkingRef.current) {
+              pendingTranscriptRef.current = "";
+              setLiveUserBuffer("");
+              stopRecognition();
+              requestTurnRef.current?.("reply", toSend);
+            }
+          }, 1500);
+        }
+      };
+
+      rec.onerror = (e: { error: string }) => {
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+          setMicNote("Mic blocked — you can type your reply below.");
+          setMuted(true);
+          mutedRef.current = true;
+        }
+        recRef.current = null;
+      };
+
+      rec.onend = () => {
+        recRef.current = null;
+        if (
+          mountedRef.current &&
+          statusRef.current === "live" &&
+          !mutedRef.current &&
+          !aiSpeakingRef.current &&
+          !aiThinkingRef.current
+        ) {
+          // Gently keep listening
+          window.setTimeout(() => {
+            startRecognition();
+          }, 300);
+        }
+      };
+
+      recRef.current = rec;
+      rec.start();
+    } catch {
+      recRef.current = null;
+    }
+  }, [stopRecognition]);
+
+  const speakLine = useCallback(
+    (text: string, rate = 0.94) => {
+      stopSpeaking();
+      stopRecognition();
+      if (!text.trim() || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        lastActivityRef.current = Date.now();
+        startRecognition();
+        return;
+      }
+
+      const utter = new SpeechSynthesisUtterance(text);
+      const voice = pickBrowserVoice(avatarGender);
+      if (voice) {
+        utter.voice = voice;
+        utter.lang = voice.lang;
+      } else {
+        utter.lang = "en-US";
+      }
+      utter.rate = rate;
+      utter.pitch = avatarGender === "female" ? 1.04 : 0.94;
+
+      utter.onstart = () => {
+        aiSpeakingRef.current = true;
+        setAiSpeaking(true);
+        setUserSpeaking(false);
+        lastActivityRef.current = Date.now();
+        hintSentForTurnRef.current = false;
+      };
+
+      utter.onboundary = () => {
+        mouthPulseRef.current = 1;
+      };
+
+      const finish = () => {
+        aiSpeakingRef.current = false;
+        setAiSpeaking(false);
+        setMouthOpen(0);
+        setExpression((cur) => (cur === "confused" ? "confused" : "listening"));
+        lastActivityRef.current = Date.now();
+        if (mountedRef.current && statusRef.current === "live" && !mutedRef.current) {
+          window.setTimeout(() => startRecognition(), 250);
+        }
+      };
+
+      utter.onend = finish;
+      utter.onerror = finish;
+
+      try {
+        window.speechSynthesis.speak(utter);
+      } catch {
+        finish();
+      }
+    },
+    [avatarGender, startRecognition, stopRecognition, stopSpeaking]
+  );
+
+  const requestTurn = useCallback(
+    async (
+      action: "start" | "reply" | "silence_hint" | "manual_hint" | "repeat_slow",
+      userText?: string
+    ) => {
+      if (!mountedRef.current || statusRef.current === "ended") return;
+      stopSpeaking();
+      stopRecognition();
+
+      let currentHistory = [...turnsRef.current];
+      if (action === "reply" && userText?.trim()) {
+        const userTurn: LiveTurn = {
+          id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          speaker: "user",
+          text: userText.trim(),
+        };
+        currentHistory = [...currentHistory, userTurn];
+        setTurns(currentHistory);
+        turnsRef.current = currentHistory;
+      }
+
+      aiThinkingRef.current = true;
+      setAiThinking(true);
+      setExpression(action === "repeat_slow" ? "thinking" : action === "manual_hint" ? "smile" : "thinking");
+      lastActivityRef.current = Date.now();
+      setSilenceCount(0);
+
+      const cleanHistory = currentHistory.map((t) => ({ speaker: t.speaker, text: t.text }));
+
+      try {
+        const data = await fetchAIWithResilience<LiveTurnResponse>({
+          endpoint: "/api/live-turn",
+          body: {
+            mode,
+            scenario,
+            interviewType,
+            interviewStyle: customInterview ? customInterview.personality : interviewStyle,
+            gender: avatarGender,
+            customInterview: mode === "custom_interview" ? customInterview : undefined,
+            action,
+            history: cleanHistory,
+            userText: userText?.trim() || "",
+          },
+          cacheNamespace: `live_turn_${mode}_${action}`,
+          cacheKeyData: {
+            mode,
+            scenario,
+            interviewType,
+            action,
+            userText: userText?.trim() || "",
+            lastAi: [...cleanHistory].reverse().find((t) => t.speaker === "ai")?.text || "",
+            turnCount: cleanHistory.length,
+          },
+          bypassCache: action === "reply",
+          timeoutMs: 20_000,
+          fallback: () =>
+            getOfflineLiveTurn({
+              mode,
+              scenario,
+              interviewType,
+              action,
+              history: cleanHistory,
+              customQuestions: customInterview?.questions.map((q) => q.q),
+              greeting: customInterview?.greeting,
+            }),
+        });
+
+        if (!mountedRef.current) return;
+
+        const replyText = (data.reply || "").trim() || "Could you please repeat that?";
+        const aiTurn: LiveTurn = {
+          id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          speaker: "ai",
+          text: replyText,
+          mizo: data.mizo || "",
+        };
+
+        if (action !== "repeat_slow") {
+          setTurns((prev) => [...prev, aiTurn]);
+          turnsRef.current = [...turnsRef.current, aiTurn];
+        } else if (turnsRef.current.length === 0) {
+          setTurns([aiTurn]);
+          turnsRef.current = [aiTurn];
+        }
+
+        setExpression(data.expression || detectExpressionFromText(replyText));
+        setStatus("live");
+        statusRef.current = "live";
+        aiThinkingRef.current = false;
+        setAiThinking(false);
+        speakLine(replyText, action === "repeat_slow" ? 0.68 : 0.94);
+      } catch {
+        if (!mountedRef.current) return;
+        const fb = getOfflineLiveTurn({
+          mode,
+          scenario,
+          interviewType,
+          action,
+          history: cleanHistory,
+          customQuestions: customInterview?.questions.map((q) => q.q),
+          greeting: customInterview?.greeting,
+        });
+        const aiTurn: LiveTurn = {
+          id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          speaker: "ai",
+          text: fb.reply,
+          mizo: fb.mizo,
+        };
+        setTurns((prev) => [...prev, aiTurn]);
+        turnsRef.current = [...turnsRef.current, aiTurn];
+        setExpression(fb.expression);
+        setStatus("live");
+        statusRef.current = "live";
+        aiThinkingRef.current = false;
+        setAiThinking(false);
+        speakLine(fb.reply, action === "repeat_slow" ? 0.68 : 0.94);
+      }
+    },
+    [
+      avatarGender,
+      customInterview,
+      interviewStyle,
+      interviewType,
+      mode,
+      scenario,
+      speakLine,
+      stopRecognition,
+      stopSpeaking,
+    ]
+  );
+
+  useEffect(() => {
+    requestTurnRef.current = requestTurn;
+  }, [requestTurn]);
+
+  // Start immediately with zero WebSocket setup!
+  useEffect(() => {
+    mountedRef.current = true;
+    statusRef.current = "live";
+    setStatus("live");
+    if (!getSpeechRecognitionCtor()) {
+      setMicNote("Voice input not supported in this browser — use the reply box below.");
+    }
+    requestTurnRef.current?.("start");
+
+    return () => {
+      mountedRef.current = false;
+      stopSpeaking();
+      stopRecognition();
+      stopCamera();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Toggle mic cleanly (interrupts AI voice if user taps Mic to speak)
+  const handleToggleMic = () => {
+    if (muted) {
+      setMuted(false);
+      mutedRef.current = false;
+      setMicNote(null);
+      stopSpeaking();
+      startRecognition();
+    } else {
+      setMuted(true);
+      mutedRef.current = true;
+      stopRecognition();
+    }
+  };
+
+  // Call duration timer
+  useEffect(() => {
+    if (status !== "live") return;
+    const t = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [status]);
+
+  // 5-second silence auto-hint
+  useEffect(() => {
+    if (status !== "live") return;
+    const interval = window.setInterval(() => {
+      if (aiSpeakingRef.current || aiThinkingRef.current || mutedRef.current || liveUserBuffer) {
+        lastActivityRef.current = Date.now();
+        setSilenceCount(0);
+        return;
+      }
+      const elapsed = Math.floor((Date.now() - lastActivityRef.current) / 1000);
+      setSilenceCount(Math.min(5, elapsed));
+      if (elapsed >= 5 && !hintSentForTurnRef.current) {
+        hintSentForTurnRef.current = true;
+        requestTurnRef.current?.("silence_hint");
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [status, liveUserBuffer]);
 
   const toggleCamera = async () => {
     setCameraError(null);
@@ -206,382 +637,29 @@ export function LiveVoiceSession({
     }
   };
 
-  // Real-time lip-sync animation loop driven by AnalyserNode volume
-  useEffect(() => {
-    const dataArray = new Uint8Array(64);
-    const tick = () => {
-      if (analyserRef.current && aiSpeakingRef.current) {
-        analyserRef.current.getByteTimeDomainData(dataArray);
-        let sumSq = 0;
-        for (let i = 0; i < dataArray.length; i += 1) {
-          const norm = (dataArray[i] - 128) / 128;
-          sumSq += norm * norm;
-        }
-        const rms = Math.sqrt(sumSq / dataArray.length);
-        const mapped = Math.min(1, Math.max(0, (rms - 0.015) * 6.5));
-        setMouthOpen(mapped);
-      } else {
-        setMouthOpen(0);
-      }
-      rafRef.current = window.requestAnimationFrame(tick);
-    };
-    rafRef.current = window.requestAnimationFrame(tick);
-    return () => {
-      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
-  const stopAllPlayback = useCallback(() => {
-    for (const src of activeSourcesRef.current) {
-      try {
-        src.stop();
-      } catch {
-        // ignore
-      }
-    }
-    activeSourcesRef.current = [];
-    if (outputCtxRef.current) {
-      nextStartTimeRef.current = outputCtxRef.current.currentTime;
-    }
-    aiSpeakingRef.current = false;
-    setAiSpeaking(false);
-    setMouthOpen(0);
-  }, []);
-
-  const translateTurn = useCallback(async (turnId: string, englishText: string) => {
-    try {
-      const data = await fetchAIWithResilience<{ mizo?: string }>({
-        endpoint: "/api/translate-subtitle",
-        body: { text: englishText },
-        cacheNamespace: "subtitle_mz",
-        ttlMs: 1000 * 60 * 60 * 24 * 30,
-        timeoutMs: 12_000,
-        fallback: () => ({ mizo: "" }),
-      });
-      if (data.mizo) {
-        setTurns((prev) =>
-          prev.map((t) => (t.id === turnId ? { ...t, mizo: data.mizo } : t))
-        );
-      }
-    } catch {
-      // Keep English subtitle cleanly
-    }
-  }, []);
-
-  const flushAiTurn = useCallback(() => {
-    const text = aiBufferRef.current.trim();
-    aiBufferRef.current = "";
-    setLiveAiBuffer("");
-    if (text) {
-      const id = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setExpression(detectExpressionFromText(text));
-      setTurns((prev) => [...prev, { id, speaker: "ai", text }]);
-      translateTurn(id, text);
-    }
-  }, [translateTurn]);
-
-  const flushUserTurn = useCallback(() => {
-    const text = userBufferRef.current.trim();
-    userBufferRef.current = "";
+  const handleSendTypedReply = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const text = typedReply.trim();
+    if (!text || aiThinking) return;
+    setTypedReply("");
     setLiveUserBuffer("");
-    if (text) {
-      const id = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setTurns((prev) => [...prev, { id, speaker: "user", text }]);
-    }
-  }, []);
-
-  const cleanupMedia = useCallback(() => {
-    stopAllPlayback();
-    stopCamera();
-    try {
-      processorRef.current?.disconnect();
-      processorRef.current = null;
-    } catch {
-      // ignore
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    try {
-      inputCtxRef.current?.close();
-      outputCtxRef.current?.close();
-    } catch {
-      // ignore
-    }
-    inputCtxRef.current = null;
-    outputCtxRef.current = null;
-    analyserRef.current = null;
-    try {
-      wsRef.current?.close();
-      wsRef.current = null;
-    } catch {
-      // ignore
-    }
-  }, [stopAllPlayback, stopCamera]);
-
-  const playChunk = useCallback((base64: string) => {
-    const ctx = outputCtxRef.current;
-    const analyser = analyserRef.current;
-    if (!ctx || !analyser) return;
-    if (ctx.state === "suspended") {
-      ctx.resume().catch(() => undefined);
-    }
-    const floatData = base64ToFloat32(base64);
-    if (floatData.length === 0) return;
-
-    const buffer = ctx.createBuffer(1, floatData.length, 24000);
-    buffer.getChannelData(0).set(floatData);
-
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(analyser);
-
-    const now = ctx.currentTime;
-    const startAt = Math.max(now + 0.02, nextStartTimeRef.current);
-    src.start(startAt);
-    nextStartTimeRef.current = startAt + buffer.duration;
-    activeSourcesRef.current.push(src);
-
-    aiSpeakingRef.current = true;
-    setAiSpeaking(true);
-    setUserSpeaking(false);
-    lastActivityRef.current = Date.now();
-    hintSentForTurnRef.current = false;
-
-    src.onended = () => {
-      activeSourcesRef.current = activeSourcesRef.current.filter((x) => x !== src);
-      if (activeSourcesRef.current.length === 0) {
-        aiSpeakingRef.current = false;
-        setAiSpeaking(false);
-        setMouthOpen(0);
-        setExpression((cur) => (cur === "confused" ? "confused" : "listening"));
-        lastActivityRef.current = Date.now();
-      }
-    };
-  }, []);
-
-  // Connect WebSocket + Mic + Output Analyser
-  useEffect(() => {
-    let cancelled = false;
-
-    async function init() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-
-        const inputCtx = new AudioContext({ sampleRate: 16000 });
-        const outputCtx = new AudioContext({ sampleRate: 24000 });
-        const analyser = outputCtx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.45;
-        analyser.connect(outputCtx.destination);
-
-        inputCtxRef.current = inputCtx;
-        outputCtxRef.current = outputCtx;
-        analyserRef.current = analyser;
-        nextStartTimeRef.current = outputCtx.currentTime;
-
-        let sessionId = "";
-        if (mode === "custom_interview" && customInterview) {
-          const regRes = await fetch("/api/custom-live-session", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(customInterview),
-          });
-          const regData = (await regRes.json()) as { sessionId?: string; error?: string };
-          if (!regRes.ok || !regData.sessionId) {
-            throw new Error(regData.error || "Could not prepare custom interview session.");
-          }
-          sessionId = regData.sessionId;
-        }
-
-        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const params = new URLSearchParams({
-          mode,
-          scenario,
-          type: interviewType,
-          style: customInterview ? customInterview.personality : interviewStyle,
-          gender: avatarGender,
-          ...(sessionId ? { sessionId } : {}),
-        });
-        const ws = new WebSocket(`${proto}//${window.location.host}/ws/live?${params.toString()}`);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          setStatus("live");
-          const source = inputCtx.createMediaStreamSource(stream);
-          const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-          processorRef.current = processor;
-
-          // Keep mic active even while AI speaks so user can interrupt anytime!
-          processor.onaudioprocess = (e) => {
-            if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
-            const channel = e.inputBuffer.getChannelData(0);
-            let sum = 0;
-            for (let i = 0; i < channel.length; i += 8) {
-              sum += Math.abs(channel[i]);
-            }
-            const avg = sum / (channel.length / 8);
-            if (avg > 0.026) {
-              lastActivityRef.current = Date.now();
-              hintSentForTurnRef.current = false;
-              setSilenceCount(0);
-              setUserSpeaking(true);
-              if (!aiSpeakingRef.current) {
-                setExpression("listening");
-              }
-              if (userSpeechFadeRef.current) window.clearTimeout(userSpeechFadeRef.current);
-              userSpeechFadeRef.current = window.setTimeout(() => {
-                setUserSpeaking(false);
-              }, 700);
-            }
-            ws.send(JSON.stringify({ type: "audio", data: pcmFloatToBase64(channel) }));
-          };
-
-          source.connect(processor);
-          processor.connect(inputCtx.destination);
-        };
-
-        ws.onmessage = (event) => {
-          const msg = JSON.parse(event.data) as {
-            type: string;
-            data?: string;
-            text?: string;
-            message?: string;
-          };
-
-          if (msg.type === "audio" && msg.data) {
-            playChunk(msg.data);
-          } else if (msg.type === "interrupted") {
-            stopAllPlayback();
-            flushAiTurn();
-            setExpression("listening");
-          } else if (msg.type === "input_transcript" && msg.text) {
-            lastActivityRef.current = Date.now();
-            hintSentForTurnRef.current = false;
-            userBufferRef.current = `${userBufferRef.current} ${msg.text}`.trim();
-            setLiveUserBuffer(userBufferRef.current);
-          } else if (msg.type === "output_transcript" && msg.text) {
-            if (userBufferRef.current) flushUserTurn();
-            aiBufferRef.current = `${aiBufferRef.current} ${msg.text}`.trim();
-            setLiveAiBuffer(aiBufferRef.current);
-            setExpression(detectExpressionFromText(aiBufferRef.current));
-          } else if (msg.type === "turn_complete") {
-            flushUserTurn();
-            flushAiTurn();
-            lastActivityRef.current = Date.now();
-          } else if (msg.type === "error") {
-            setErrorMz(msg.message || "Live voice connection harsatna a awm.");
-            setStatus("error");
-          }
-        };
-
-        ws.onerror = () => {
-          if (!cancelled) {
-            setErrorMz("Live voice server nen inzawm a theih loh.");
-            setStatus("error");
-          }
-        };
-      } catch {
-        if (!cancelled) {
-          setErrorMz("Microphone phalna pe hmasa rawh (browser settings-ah allow rawh).");
-          setStatus("error");
-        }
-      }
-    }
-
-    init();
-    return () => {
-      cancelled = true;
-      if (userSpeechFadeRef.current) window.clearTimeout(userSpeechFadeRef.current);
-      cleanupMedia();
-    };
-  }, [
-    mode,
-    scenario,
-    interviewType,
-    interviewStyle,
-    customInterview,
-    avatarGender,
-    cleanupMedia,
-    flushAiTurn,
-    flushUserTurn,
-    playChunk,
-    stopAllPlayback,
-  ]);
-
-  // Call duration timer
-  useEffect(() => {
-    if (status !== "live") return;
-    const t = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
-    return () => window.clearInterval(t);
-  }, [status]);
-
-  // 5-second silence auto-hint
-  useEffect(() => {
-    if (status !== "live") return;
-    const interval = window.setInterval(() => {
-      if (aiSpeakingRef.current || mutedRef.current) {
-        lastActivityRef.current = Date.now();
-        setSilenceCount(0);
-        return;
-      }
-      const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
-      setSilenceCount(Math.min(5, elapsedSec));
-      if (
-        elapsedSec >= 5 &&
-        !hintSentForTurnRef.current &&
-        wsRef.current?.readyState === WebSocket.OPEN
-      ) {
-        hintSentForTurnRef.current = true;
-        setExpression("smile");
-        wsRef.current.send(JSON.stringify({ type: "silence_hint" }));
-      }
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [status]);
-
-  const sendAction = (type: "manual_hint" | "repeat_slow") => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      hintSentForTurnRef.current = true;
-      lastActivityRef.current = Date.now();
-      setExpression(type === "repeat_slow" ? "thinking" : "smile");
-      wsRef.current.send(JSON.stringify({ type }));
-    }
+    pendingTranscriptRef.current = "";
+    requestTurn("reply", text);
   };
 
   const handleEndAndReport = async () => {
-    flushUserTurn();
-    flushAiTurn();
-    cleanupMedia();
+    mountedRef.current = false;
+    stopSpeaking();
+    stopRecognition();
+    stopCamera();
     setExpression("smile");
+    statusRef.current = "ended";
     setStatus("ended");
 
-    const finalTurns = [
-      ...turnsRef.current,
-      ...(userBufferRef.current
-        ? [{ id: "u-end", speaker: "user" as const, text: userBufferRef.current }]
-        : []),
-      ...(aiBufferRef.current
-        ? [{ id: "a-end", speaker: "ai" as const, text: aiBufferRef.current }]
-        : []),
-    ];
-
+    const finalTurns = [...turnsRef.current];
     if (finalTurns.length === 0) return;
 
     setReportLoading(true);
-    setReportError(null);
     try {
       const reportBody = {
         mode: mode === "custom_interview" ? "interview" : mode,
@@ -613,7 +691,7 @@ export function LiveVoiceSession({
   const handleAssessBodyLanguage = async () => {
     const video = videoElRef.current;
     if (!cameraOn || !video || video.videoWidth === 0) {
-      setBodyError("Body language check nan Camera On hmasa rawh.");
+      setBodyError("Turn Camera On first to run Body Check.");
       return;
     }
     setBodyLoading(true);
@@ -629,28 +707,36 @@ export function LiveVoiceSession({
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const base64 = canvas.toDataURL("image/jpeg", 0.78).split(",")[1] || "";
 
-      const res = await fetch("/api/body-language", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64: base64, mimeType: "image/jpeg" }),
+      const data = await fetchAIWithResilience<BodyLanguageResult>({
+        endpoint: "/api/body-language",
+        body: { imageBase64: base64, mimeType: "image/jpeg" },
+        cacheNamespace: "body_lang",
+        bypassCache: true,
+        fallback: () => ({
+          eyeContact: 8,
+          facialExpression: 8,
+          posture: 8,
+          confidence: 8,
+          overallFeedbackMz:
+            "Keep looking into the camera lens with relaxed shoulders and a gentle smile. (Camera en reng la nui mawi deuh rawh.)",
+          tipsMz: [
+            "Look near the camera lens when speaking.",
+            "Sit straight with relaxed shoulders.",
+            "Give a calm, polite smile when greeting.",
+          ],
+        }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setBodyError(data.error || "Body language check a theih loh.");
-      } else {
-        setBodyResult(data as BodyLanguageResult);
-      }
+      setBodyResult(data);
     } catch {
-      setBodyError("Internet check la bei leh rawh.");
+      setBodyError("Could not check body language right now.");
     } finally {
       setBodyLoading(false);
     }
   };
 
-  // Latest AI & user subtitle lines for clean video-call display
   const lastAiTurn = [...turns].reverse().find((t) => t.speaker === "ai");
-  const displayAiText = liveAiBuffer || lastAiTurn?.text || "";
-  const displayAiMizo = !liveAiBuffer ? lastAiTurn?.mizo : undefined;
+  const displayAiText = lastAiTurn?.text || "";
+  const displayAiMizo = lastAiTurn?.mizo;
 
   const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
   const ss = String(elapsedSec % 60).padStart(2, "0");
@@ -658,16 +744,15 @@ export function LiveVoiceSession({
     ? `${mm}:${ss} / ${String(customInterview.durationMinutes).padStart(2, "0")}:00`
     : `${mm}:${ss}`;
 
-  const speakingLabel =
-    status === "connecting"
-      ? "Connecting..."
-      : aiSpeaking
-      ? `${avatarRole === "friend" ? "Friend" : "Interviewer"} speaking`
-      : userSpeaking
-      ? "You are speaking"
-      : muted
-      ? "Mic off"
-      : "Listening...";
+  const speakingLabel = aiThinking
+    ? "Thinking..."
+    : aiSpeaking
+    ? `${avatarRole === "friend" ? "Friend" : "Interviewer"} speaking`
+    : userSpeaking
+    ? "You are speaking"
+    : muted
+    ? "Mic off"
+    : "Listening...";
 
   return (
     <div className="rounded-3xl bg-[#11191C] text-white overflow-hidden border border-[#24343A] shadow-lg">
@@ -676,7 +761,8 @@ export function LiveVoiceSession({
         <div className="min-w-0">
           <h2 className="text-base sm:text-lg font-bold truncate">{title}</h2>
           <p className="text-xs text-white/70 truncate">
-            {avatarGender === "female" ? "Female" : "Male"} {avatarRole === "friend" ? "Friend" : "Interviewer"} · {subtitleMz}
+            {avatarGender === "female" ? "Female" : "Male"}{" "}
+            {avatarRole === "friend" ? "Friend" : "Interviewer"} · {subtitleMz}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -690,23 +776,6 @@ export function LiveVoiceSession({
           </span>
         </div>
       </div>
-
-      {status === "error" && (
-        <div className="m-5 rounded-2xl bg-[#FEE4E2] p-4 flex items-start gap-2.5 text-sm text-[#7A271A]">
-          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="font-semibold">Live Video Simulator tan a theih rih lo</p>
-            <p className="mt-0.5">{errorMz}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[38px] px-3 rounded-lg bg-[#7A271A] text-white text-xs font-semibold cursor-pointer"
-          >
-            Kir rawh
-          </button>
-        </div>
-      )}
 
       {(status === "connecting" || status === "live") && (
         <div className="p-4 sm:p-5 space-y-4">
@@ -740,15 +809,18 @@ export function LiveVoiceSession({
             </div>
 
             {/* Subtle Silence Hint Counter */}
-            {status === "live" && !aiSpeaking && !muted && silenceCount >= 2 && (
+            {status === "live" && !aiSpeaking && !aiThinking && !muted && silenceCount >= 2 && (
               <div className="absolute bottom-3 left-3 px-3 py-1.5 rounded-xl bg-black/55 backdrop-blur-xs text-xs text-white tabular-nums">
-                Ngawi: {silenceCount}s / 5s (Mizo hint)
+                Hint in {Math.max(0, 5 - silenceCount)}s
               </div>
             )}
           </div>
 
           {cameraError && (
             <p className="text-center text-xs text-[#FCD34D]">{cameraError}</p>
+          )}
+          {micNote && (
+            <p className="text-center text-xs text-[#B7DDD0]">{micNote}</p>
           )}
 
           {/* Live Subtitles Directly Below Avatar */}
@@ -780,7 +852,7 @@ export function LiveVoiceSession({
           <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 pt-1">
             <button
               type="button"
-              onClick={() => setMuted((m) => !m)}
+              onClick={handleToggleMic}
               className={`min-h-[48px] px-4 rounded-2xl text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition ${
                 muted
                   ? "bg-[#B42318] text-white"
@@ -789,7 +861,19 @@ export function LiveVoiceSession({
               title="Mic on/off"
             >
               {muted ? <MicOff className="w-4.5 h-4.5" /> : <Mic className="w-4.5 h-4.5" />}
-              <span>{muted ? "Mic Off" : "Mic On"}</span>
+              <span>{muted ? "Mic Off" : aiSpeaking ? "Interrupt" : "Mic On"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (lastAiTurn?.text) speakLine(lastAiTurn.text, 0.94);
+              }}
+              className="min-h-[48px] px-3.5 rounded-2xl bg-white/12 hover:bg-white/20 text-white text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition"
+              title="Replay interviewer voice"
+            >
+              <Volume2 className="w-4.5 h-4.5" />
+              <span className="hidden sm:inline">Replay</span>
             </button>
 
             <button
@@ -808,8 +892,9 @@ export function LiveVoiceSession({
 
             <button
               type="button"
-              onClick={() => sendAction("manual_hint")}
-              className="min-h-[48px] px-4 rounded-2xl bg-[#FEF3C7] text-[#92400E] hover:bg-[#FDE68A] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition"
+              disabled={aiThinking}
+              onClick={() => requestTurn("manual_hint")}
+              className="min-h-[48px] px-4 rounded-2xl bg-[#FEF3C7] text-[#92400E] hover:bg-[#FDE68A] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition disabled:opacity-60"
             >
               <HelpCircle className="w-4.5 h-4.5" />
               <span>Help (Mizo)</span>
@@ -817,8 +902,9 @@ export function LiveVoiceSession({
 
             <button
               type="button"
-              onClick={() => sendAction("repeat_slow")}
-              className="min-h-[48px] px-4 rounded-2xl bg-white/12 hover:bg-white/20 text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition"
+              disabled={aiThinking}
+              onClick={() => requestTurn("repeat_slow")}
+              className="min-h-[48px] px-4 rounded-2xl bg-white/12 hover:bg-white/20 text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition disabled:opacity-60"
             >
               <RotateCcw className="w-4.5 h-4.5" />
               <span>Repeat slowly</span>
@@ -830,7 +916,6 @@ export function LiveVoiceSession({
                 disabled={bodyLoading}
                 onClick={handleAssessBodyLanguage}
                 className="min-h-[48px] px-4 rounded-2xl bg-[#E8F2EE] text-[#14493A] hover:bg-[#CFE1D9] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition disabled:opacity-60"
-                title="Check eye contact, smile, posture, and confidence"
               >
                 {bodyLoading ? (
                   <Loader2 className="w-4.5 h-4.5 animate-spin" />
@@ -850,6 +935,32 @@ export function LiveVoiceSession({
               <span>End</span>
             </button>
           </div>
+
+          {/* Optional Type-to-Reply Bar (works everywhere, even without a microphone) */}
+          <form onSubmit={handleSendTypedReply} className="flex gap-2 max-w-lg mx-auto">
+            <input
+              type="text"
+              value={typedReply}
+              onChange={(e) => {
+                setTypedReply(e.target.value);
+                lastActivityRef.current = Date.now();
+              }}
+              placeholder={
+                speechSupported
+                  ? "Or type your answer here..."
+                  : "Type your answer here and press Send..."
+              }
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-white/10 border border-white/15 text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-[#B7DDD0]"
+            />
+            <button
+              type="submit"
+              disabled={!typedReply.trim() || aiThinking}
+              className="min-h-[44px] px-4 rounded-xl bg-[#1B5E4B] hover:bg-[#14493A] text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-4 h-4" />
+              <span>Send</span>
+            </button>
+          </form>
 
           {bodyError && (
             <p className="text-center text-xs text-[#FCD34D]">{bodyError}</p>
@@ -958,12 +1069,6 @@ export function LiveVoiceSession({
             <div className="py-8 text-center text-sm text-[#4E5D57] flex items-center justify-center gap-2">
               <Loader2 className="w-5 h-5 animate-spin text-[#1B5E4B]" />
               <span>Calculating scores and feedback...</span>
-            </div>
-          )}
-
-          {reportError && (
-            <div className="rounded-2xl bg-[#FEE4E2] p-4 text-sm text-[#7A271A]">
-              {reportError}
             </div>
           )}
 

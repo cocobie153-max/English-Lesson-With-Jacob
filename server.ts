@@ -1073,6 +1073,138 @@ async function startServer() {
     return res.json({ sessionId });
   });
 
+  // 7b. Stateless HTTP Live Turn endpoint (works on Vercel & serverless hosts with zero WebSockets)
+  app.post("/api/live-turn", async (req, res) => {
+    try {
+      const b = req.body || {};
+      const mode = typeof b.mode === "string" ? b.mode : "interview";
+      const scenario = typeof b.scenario === "string" ? b.scenario : "shop";
+      const interviewType = typeof b.interviewType === "string" ? b.interviewType : "Job";
+      const interviewStyle = typeof b.interviewStyle === "string" ? b.interviewStyle : "practice";
+      const gender = typeof b.gender === "string" ? b.gender : "female";
+      const action = typeof b.action === "string" ? b.action : "reply";
+      const userText = typeof b.userText === "string" ? b.userText.trim().slice(0, 1200) : "";
+      const history: { speaker: "ai" | "user"; text: string }[] = Array.isArray(b.history)
+        ? b.history
+            .slice(-18)
+            .filter((t: unknown): t is { speaker?: string; text: string } =>
+              Boolean(t && typeof (t as { text?: unknown }).text === "string")
+            )
+            .map((t: { speaker?: string; text: string }) => ({
+              speaker: t.speaker === "user" ? "user" : "ai",
+              text: t.text.slice(0, 500),
+            }))
+        : [];
+
+      const customConfig: CustomSessionConfig | null =
+        mode === "custom_interview" && b.customInterview && Array.isArray(b.customInterview.questions)
+          ? {
+              title: String(b.customInterview.title || "Custom Interview").slice(0, 140),
+              interviewType: String(b.customInterview.interviewType || "Interview").slice(0, 80),
+              jobRole: String(b.customInterview.jobRole || "").slice(0, 120),
+              organization: String(b.customInterview.organization || "").slice(0, 120),
+              topic: String(b.customInterview.topic || "").slice(0, 160),
+              difficulty: String(b.customInterview.difficulty || "Intermediate"),
+              durationMinutes: Math.max(5, Math.min(30, Number(b.customInterview.durationMinutes) || 10)),
+              personality: b.customInterview.personality === "friendly" ? "friendly" : "formal",
+              interviewerRole: String(b.customInterview.interviewerRole || "Interviewer").slice(0, 120),
+              greeting: String(
+                b.customInterview.greeting || "Good morning Jacob, please take your seat."
+              ).slice(0, 220),
+              documentSummary:
+                typeof b.customInterview.documentSummary === "string"
+                  ? b.customInterview.documentSummary.slice(0, 1500)
+                  : undefined,
+              questions: b.customInterview.questions
+                .slice(0, 16)
+                .filter((q: unknown) => q && typeof (q as { q?: unknown }).q === "string")
+                .map((q: { q: string; focus?: string }) => ({
+                  q: q.q.slice(0, 300),
+                  focus: typeof q.focus === "string" ? q.focus.slice(0, 100) : "",
+                })),
+              createdAt: Date.now(),
+            }
+          : null;
+
+      const cfg = buildLiveSystemInstruction({
+        mode,
+        scenario,
+        interviewType,
+        interviewStyle: customConfig ? customConfig.personality : interviewStyle,
+        gender,
+        customConfig,
+      });
+
+      const transcript = history
+        .map((t) => `${t.speaker === "user" ? "Jacob" : "You"}: ${t.text}`)
+        .join("\n");
+
+      const lastAi = [...history].reverse().find((t) => t.speaker === "ai")?.text || "";
+
+      let taskInstruction = "";
+      if (action === "start") {
+        taskInstruction = cfg.starterPrompt;
+      } else if (action === "silence_hint") {
+        taskInstruction =
+          `Jacob has been quiet for 5 seconds after your last line: "${lastAi}". ` +
+          `Give a very short, warm hint (1 sentence) encouraging him, put a simple Mizo clue in 'mizo', and give one easy English starter phrase he can say.`;
+      } else if (action === "manual_hint") {
+        taskInstruction =
+          `Jacob tapped Help (Mizo) after your last line: "${lastAi}". ` +
+          `Keep your English reply short and encouraging (1 sentence), explain your question simply in Mizo in the 'mizo' field, and give one short English starter phrase he can try.`;
+      } else if (action === "repeat_slow") {
+        taskInstruction =
+          `Jacob asked you to repeat your last question slowly. Return your exact last line clearly in 'reply': "${lastAi}". Put its simple Mizo meaning in 'mizo'.`;
+      } else {
+        taskInstruction =
+          `Jacob just replied: "${userText}"\n` +
+          `Respond naturally as a real human in 1–3 short, spoken-friendly sentences (do NOT use bullet lists or markdown). Ask only ONE question at a time.`;
+      }
+
+      const ai = getGeminiClient();
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
+        store: false,
+        system_instruction:
+          `${cfg.systemInstruction}\n\n` +
+          `Output JSON with:\n` +
+          `- reply: natural spoken English response (1–3 short sentences, NO markdown/asterisks/bullets).\n` +
+          `- mizo: short, natural Duhlian Mizo meaning or hint for your reply.\n` +
+          `- expression: one of "greeting", "smile", "neutral", "confused", "thinking", "listening".\n` +
+          `- done: true only if all interview questions are finished and you are closing the interview.`,
+        input:
+          (transcript ? `Conversation so far:\n${transcript}\n\n` : "") + taskInstruction,
+        thinking_level: "low",
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              reply: { type: "string" },
+              mizo: { type: "string" },
+              expression: {
+                type: "string",
+                enum: ["greeting", "smile", "neutral", "confused", "thinking", "listening"],
+              },
+              done: { type: "boolean" },
+            },
+            required: ["reply", "mizo", "expression"],
+          },
+        },
+      });
+
+      const jsonText = interaction.output_text?.trim();
+      if (!jsonText) {
+        return res.status(502).json({ error: "Could not generate reply." });
+      }
+      res.setHeader("X-AI-Model", modelUsed);
+      return res.json(JSON.parse(jsonText));
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      return res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // 8. Unified AI Content Generator for every section in the app
   app.post("/api/generate-content", async (req, res) => {
     try {

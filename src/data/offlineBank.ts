@@ -1128,3 +1128,143 @@ export function getOfflineLiveReport(turns: { speaker?: string; text?: string }[
     ],
   };
 }
+
+export function getOfflineLiveTurn(params: {
+  mode: "conversation" | "interview" | "custom_interview";
+  scenario?: string;
+  interviewType?: string;
+  action: "start" | "reply" | "silence_hint" | "manual_hint" | "repeat_slow";
+  history: { speaker: "ai" | "user"; text: string }[];
+  customQuestions?: string[];
+  greeting?: string;
+}): {
+  reply: string;
+  mizo: string;
+  expression: "greeting" | "smile" | "neutral" | "confused" | "thinking" | "listening";
+  done?: boolean;
+} {
+  const userTurnCount = params.history.filter((t) => t.speaker === "user").length;
+  const lastAi = [...params.history].reverse().find((t) => t.speaker === "ai")?.text || "";
+
+  if (params.action === "repeat_slow") {
+    return {
+      reply: lastAi || "Could you please introduce yourself?",
+      mizo: "Muangchangin ka sawi nawn e. Ngaihthlak chiang rawh.",
+      expression: "thinking",
+    };
+  }
+
+  if (params.action === "manual_hint" || params.action === "silence_hint") {
+    return {
+      reply: "Take your time, Jacob. You can start with: 'My name is...' or 'I believe that...'",
+      mizo: "I hmanhmawh suh. Simple English sentence tawi tein chhang rawh.",
+      expression: "smile",
+    };
+  }
+
+  if (params.mode === "custom_interview" && params.customQuestions && params.customQuestions.length > 0) {
+    if (params.action === "start") {
+      return {
+        reply: `${params.greeting || "Good morning Jacob, please take your seat."} ${params.customQuestions[0]}`,
+        mizo: "Chibai! Aw nem leh chiang takin chhang tan rawh.",
+        expression: "greeting",
+      };
+    }
+    const nextIdx = Math.min(userTurnCount, params.customQuestions.length);
+    if (nextIdx >= params.customQuestions.length) {
+      return {
+        reply:
+          "Thank you, Jacob. That completes our interview questions. You spoke clearly and politely. You can tap End now to see your feedback report.",
+        mizo: "Interview a zo ta. Report en turin 'End' button hmet rawh.",
+        expression: "smile",
+        done: true,
+      };
+    }
+    return {
+      reply: `Thank you for sharing that. Let us move to the next question. ${params.customQuestions[nextIdx]}`,
+      mizo: "A tha e. Zawhna dawt leh ngun takin chhang rawh.",
+      expression: "smile",
+    };
+  }
+
+  if (params.mode === "conversation") {
+    const convByScenario: Record<string, { q: string; mz: string }[]> = {
+      shop: [
+        { q: "Hello Jacob! Welcome to my shop. How can I help you today?", mz: "Ka dawrah ka lo lawm che. Eng nge i duh?" },
+        { q: "Sure, we have good options right here. What size or color do you prefer?", mz: "A awm e. Eng size nge rawng nge i duh?" },
+        { q: "Great choice! It costs four hundred rupees. Would you like to buy it?", mz: "Thlan fuh hle mai. Lei i duh em?" },
+        { q: "Thank you for visiting! Do you need anything else today?", mz: "I lo kal avangin ka lawm e. Thil dang i la duh em?" },
+      ],
+      college: [
+        { q: "Hi Jacob! Are you enjoying your classes today?", mz: "Vawiin class i nuam ti em?" },
+        { q: "Which subject do you find most interesting this semester?", mz: "Subject khawi hi nge ngaihnawm i tih ber?" },
+        { q: "That sounds great! Would you like to study together in the library later?", mz: "A tha hle mai. Library-ah kan zir dun dawn em ni?" },
+      ],
+      friends: [
+        { q: "Hey Jacob! Good to see you today. How are you doing?", mz: "Chibai Jacob! I dam tha em?" },
+        { q: "Nice! What are your plans for this weekend?", mz: "A tha hle mai! Weekend-ah eng nge tih i tum?" },
+        { q: "Sounds fun! Let us meet for tea sometime soon.", mz: "A nuam dawn e! Thingpui in ho ila." },
+      ],
+      travelling: [
+        { q: "Hello Jacob! Where are you travelling to today?", mz: "Vawiinah khawiah nge i zin dawn?" },
+        { q: "The next bus leaves in twenty minutes. Do you have your ticket ready?", mz: "Bus dawt leh minute 20-ah a chhuak ang. Ticket i nei tawh em?" },
+        { q: "Wonderful! Have a safe and comfortable journey.", mz: "A tha e! Tluang takin kal rawh." },
+      ],
+      help: [
+        { q: "Hi Jacob! You look like you need some help. What can I do for you?", mz: "Puihna i mamawh em? Engtin nge ka puih ang che?" },
+        { q: "Of course! Go straight for five minutes and turn right at the main gate.", mz: "Tehreng mai! Tlang takin minute 5 kal la, gate-ah ding lamah peng rawh." },
+        { q: "You are welcome! Is there anything else you want to ask?", mz: "A pawi lo! Zawhna dang i la nei em?" },
+      ],
+    };
+    const list = convByScenario[params.scenario || "shop"] || convByScenario.shop;
+    const step = list[Math.min(userTurnCount, list.length - 1)];
+    return {
+      reply: step.q,
+      mizo: step.mz,
+      expression: params.action === "start" ? "greeting" : "smile",
+    };
+  }
+
+  // Standard Hostel / College / Job interview offline progression
+  const type = params.interviewType || "Job";
+  const bank: { q: string; mz: string }[] =
+    type === "Hostel"
+      ? [
+          { q: "Good morning Jacob, please take your seat. Could you please introduce yourself?", mz: "I hming, khawi atanga lo kal nge, leh zir mek sawi rawh." },
+          { q: "Why do you want to stay in this hostel?", mz: "He hostel-ah hian engvangin nge awm i duh?" },
+          { q: "Are you comfortable following strict study hours and hostel rules?", mz: "Hostel rules leh study hours zawm i inpeih em?" },
+          { q: "How will you get along with roommates from different places?", mz: "Roommate dangte nen engtin nge tha taka in awm dun ang?" },
+        ]
+      : type === "College"
+      ? [
+          { q: "Good morning Jacob, please take your seat. Tell me a little about yourself.", mz: "I chanchin tawi chiang takin sawi rawh." },
+          { q: "Why did you choose this college and course?", mz: "He college leh course hi engvangin nge i thlan?" },
+          { q: "What is your favorite subject, and why do you enjoy it?", mz: "Subject i ngainat ber leh a chhan sawi rawh." },
+          { q: "What are your future goals after completing your degree?", mz: "Degree i zawh hnuah eng nge tih i tum?" },
+        ]
+      : [
+          { q: "Good morning Jacob, please take your seat. Please tell me about yourself.", mz: "I hming, education, leh 2 strengths sawi tawi rawh." },
+          { q: "What are your biggest strengths for this role?", mz: "I thiamna leh thatna lian berte sawi rawh." },
+          { q: "Why should we hire you over other candidates?", mz: "Engvangin nge kan thlan ang che?" },
+          { q: "How do you stay calm when facing work pressure or a tight deadline?", mz: "Hna tam leh pressure sang hunah engtin nge i chet thin?" },
+        ];
+
+  if (params.action === "start") {
+    return { reply: bank[0].q, mizo: bank[0].mz, expression: "greeting" };
+  }
+  const idx = Math.min(userTurnCount, bank.length);
+  if (idx >= bank.length) {
+    return {
+      reply:
+        "Thank you very much, Jacob. That concludes our interview. You did a great job answering calmly. Tap End to view your report.",
+      mizo: "Interview a zo ta. Report en turin 'End' hmet rawh.",
+      expression: "smile",
+      done: true,
+    };
+  }
+  return {
+    reply: `Thank you. ${bank[idx].q}`,
+    mizo: bank[idx].mz,
+    expression: "smile",
+  };
+}
