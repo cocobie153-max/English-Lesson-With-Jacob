@@ -16,6 +16,8 @@ import {
 } from "../data/writingData";
 import type { DiaryEntry, EssayTopic, MistakeCategory, SentenceWritePrompt, WritingModeResult } from "../types";
 import { generateAIContent, type GeneratedLetter } from "../utils/aiGenerate";
+import { fetchAIWithResilience } from "../utils/aiClient";
+import { getOfflineWritingCheck } from "../data/offlineBank";
 import { getTodayKey } from "../utils/storage";
 import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
@@ -52,14 +54,12 @@ async function callWritingCheck(payload: {
   prompt?: string;
   words?: string[];
 }): Promise<WritingModeResult> {
-  const res = await fetch("/api/check-writing-mode", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+  return fetchAIWithResilience<WritingModeResult>({
+    endpoint: "/api/check-writing-mode",
+    body: payload,
+    cacheNamespace: `writing_check_${payload.mode}`,
+    fallback: () => getOfflineWritingCheck(payload.text) as WritingModeResult,
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Could not check your writing. Please try again.");
-  return data as WritingModeResult;
 }
 
 export function WritingStudioView({

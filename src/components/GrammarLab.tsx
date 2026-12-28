@@ -3,6 +3,8 @@ import { CheckCircle2, XCircle, Loader2, ArrowRight, RotateCcw } from "lucide-re
 import { PARTS_OF_SPEECH, SVO_PRACTICE_ITEMS } from "../data/grammarFoundation";
 import type { ColorToken, GrammarQuizQuestion, PartOfSpeechId, SvoPracticeItem, TokenRole, WritingCorrectionResponse } from "../types";
 import { generateAIContent } from "../utils/aiGenerate";
+import { fetchAIWithResilience } from "../utils/aiClient";
+import { getOfflineWritingCheck } from "../data/offlineBank";
 import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
 
@@ -134,16 +136,15 @@ export function SvoLabView() {
     setAiError(null);
     setAiResult(null);
     try {
-      const res = await fetch("/api/correct-writing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: builtText, pattern: "S + V + O + Place + Time" }),
+      const data = await fetchAIWithResilience<WritingCorrectionResponse>({
+        endpoint: "/api/correct-writing",
+        body: { text: builtText, pattern: "S + V + O + Place + Time" },
+        cacheNamespace: "correct_writing",
+        fallback: () => getOfflineWritingCheck(builtText),
       });
-      const data = await res.json();
-      if (!res.ok) setAiError(data.error || "Check a theih loh.");
-      else setAiResult(data as WritingCorrectionResponse);
+      setAiResult(data);
     } catch {
-      setAiError("Internet check la bei leh rawh.");
+      setAiError("Could not check sentence right now. Please try again.");
     } finally {
       setAiLoading(false);
     }

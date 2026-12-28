@@ -23,6 +23,7 @@ import { useState } from "react";
 import { REAL_LIFE_MISSIONS } from "../data/examsAndMissionsData";
 import { GRAMMAR_LESSONS } from "../data/grammarData";
 import { DAILY_WORDS } from "../data/wordsData";
+import { fetchAIWithResilience } from "../utils/aiClient";
 import { usePWAInstall, useOnlineStatus } from "../hooks/usePWA";
 import type { AppTab, UserProgress } from "../types";
 import { speakText } from "../utils/speech";
@@ -93,22 +94,32 @@ export function HomeView({
   const handleLoadAdaptiveTip = async () => {
     setAiTipLoading(true);
     try {
-      const res = await fetch("/api/adaptive-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          stats: {
-            completedLessons: progress.completedLessons.length,
-            wordsLearned: Object.values(progress.wordReviews).filter((w) => w.learned).length,
-            essential1000: progress.essential1000Learned.length,
-            mistakesOpen: progress.mistakes.filter((m) => !m.mastered).length,
-            diaryCount: progress.diaryEntries.length,
-            skills: skillAverages,
-          },
+      const stats = {
+        completedLessons: progress.completedLessons.length,
+        wordsLearned: Object.values(progress.wordReviews).filter((w) => w.learned).length,
+        essential1000: progress.essential1000Learned.length,
+        mistakesOpen: progress.mistakes.filter((m) => !m.mastered).length,
+        diaryCount: progress.diaryEntries.length,
+        skills: skillAverages,
+      };
+      const data = await fetchAIWithResilience<{
+        greetingMz: string;
+        strengthMz: string;
+        weaknessMz: string;
+        adviceMz: string;
+      }>({
+        endpoint: "/api/adaptive-plan",
+        body: { stats },
+        cacheNamespace: "adaptive_plan",
+        ttlMs: 1000 * 60 * 60 * 6,
+        fallback: () => ({
+          greetingMz: "Welcome back! Keep your 15-minute daily habit going strong.",
+          strengthMz: `Completed ${stats.completedLessons} grammar lessons and learned ${stats.wordsLearned} daily words.`,
+          weaknessMz: `Focus area: ${weakTarget.label} (${stats.mistakesOpen} open mistakes to review).`,
+          adviceMz: "Review 5 daily words and practice 2 short spoken sentences aloud today.",
         }),
       });
-      const data = await res.json();
-      if (res.ok) setAiTip(data);
+      setAiTip(data);
     } catch {
       // keep local adaptive card visible offline
     } finally {

@@ -22,6 +22,8 @@ import type {
 } from "../types";
 import { computeWordMatch, speakText } from "../utils/speech";
 import { generateAIContent, type GeneratedSentenceItem, type GeneratedSpeakingItem } from "../utils/aiGenerate";
+import { fetchAIWithResilience } from "../utils/aiClient";
+import { getOfflineWritingCheck } from "../data/offlineBank";
 import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
 import type { AvatarGender, AvatarRole } from "./AvatarFace";
@@ -371,23 +373,19 @@ function PatternsSection({
     setCheckError(null);
     setCheckResult(null);
     try {
-      const res = await fetch("/api/correct-writing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await fetchAIWithResilience<WritingCorrectionResponse>({
+        endpoint: "/api/correct-writing",
+        body: {
           text: customSentence.trim(),
           pattern: pattern.pattern,
-        }),
+        },
+        cacheNamespace: "correct_writing",
+        fallback: () => getOfflineWritingCheck(customSentence.trim()),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setCheckError(data.error || "Check a theih loh. Bei leh rawh.");
-      } else {
-        setCheckResult(data as WritingCorrectionResponse);
-        onMarkPracticed(pattern.id);
-      }
+      setCheckResult(data);
+      onMarkPracticed(pattern.id);
     } catch {
-      setCheckError("Internet check la, bei leh rawh.");
+      setCheckError("Could not check sentence right now. Please try again.");
     } finally {
       setCheckLoading(false);
     }
@@ -743,19 +741,15 @@ function WritingSection() {
     setError(null);
     setResult(null);
     try {
-      const res = await fetch("/api/correct-writing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text.trim() }),
+      const data = await fetchAIWithResilience<WritingCorrectionResponse>({
+        endpoint: "/api/correct-writing",
+        body: { text: text.trim() },
+        cacheNamespace: "correct_writing",
+        fallback: () => getOfflineWritingCheck(text.trim()),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Check a theih loh. Bei leh rawh.");
-      } else {
-        setResult(data as WritingCorrectionResponse);
-      }
+      setResult(data);
     } catch {
-      setError("Internet check la, bei leh rawh.");
+      setError("Could not check writing right now. Please try again.");
     } finally {
       setLoading(false);
     }

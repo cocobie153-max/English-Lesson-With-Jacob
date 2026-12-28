@@ -28,19 +28,28 @@ export interface GenerateContentRequest {
   previousItems?: string[];
 }
 
+import { fetchAIWithResilience } from "./aiClient";
+import { getOfflineContentFallback } from "../data/offlineBank";
+
 export async function generateAIContent<T>(
   req: GenerateContentRequest
 ): Promise<T> {
-  const res = await fetch("/api/generate-content", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
+  const hasPrevious = Array.isArray(req.previousItems) && req.previousItems.length > 0;
+  return fetchAIWithResilience<T>({
+    endpoint: "/api/generate-content",
+    body: req as unknown as Record<string, unknown>,
+    cacheNamespace: `gen_${req.contentType}`,
+    cacheKeyData: {
+      contentType: req.contentType,
+      topic: req.topic,
+      level: req.level,
+      quantity: req.quantity,
+      context: req.context,
+      previousItems: hasPrevious ? req.previousItems?.slice(-8) : [],
+    },
+    bypassCache: hasPrevious,
+    fallback: () => getOfflineContentFallback<T>(req),
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || "Could not generate content. Please try again.");
-  }
-  return data as T;
 }
 
 export interface GeneratedStory {

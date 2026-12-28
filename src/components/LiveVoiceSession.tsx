@@ -13,6 +13,8 @@ import {
   ScanFace,
 } from "lucide-react";
 import type { BodyLanguageResult, CustomInterview, LiveReport } from "../types";
+import { fetchAIWithResilience } from "../utils/aiClient";
+import { getOfflineLiveReport } from "../data/offlineBank";
 import {
   AvatarFace,
   type AvatarExpression,
@@ -248,12 +250,14 @@ export function LiveVoiceSession({
 
   const translateTurn = useCallback(async (turnId: string, englishText: string) => {
     try {
-      const res = await fetch("/api/translate-subtitle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: englishText }),
+      const data = await fetchAIWithResilience<{ mizo?: string }>({
+        endpoint: "/api/translate-subtitle",
+        body: { text: englishText },
+        cacheNamespace: "subtitle_mz",
+        ttlMs: 1000 * 60 * 60 * 24 * 30,
+        timeoutMs: 12_000,
+        fallback: () => ({ mizo: "" }),
       });
-      const data = (await res.json()) as { mizo?: string };
       if (data.mizo) {
         setTurns((prev) =>
           prev.map((t) => (t.id === turnId ? { ...t, mizo: data.mizo } : t))
@@ -579,30 +583,28 @@ export function LiveVoiceSession({
     setReportLoading(true);
     setReportError(null);
     try {
-      const res = await fetch("/api/live-report", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: mode === "custom_interview" ? "interview" : mode,
-          context:
-            mode === "custom_interview" && customInterview
-              ? `${customInterview.interviewType} — ${customInterview.jobRole || customInterview.title} (${customInterview.personality}, ${customInterview.difficulty})`
-              : mode === "interview"
-              ? `${interviewType} (${interviewStyle})`
-              : scenario,
-          turns: finalTurns,
-        }),
+      const reportBody = {
+        mode: mode === "custom_interview" ? "interview" : mode,
+        context:
+          mode === "custom_interview" && customInterview
+            ? `${customInterview.interviewType} — ${customInterview.jobRole || customInterview.title} (${customInterview.personality}, ${customInterview.difficulty})`
+            : mode === "interview"
+            ? `${interviewType} (${interviewStyle})`
+            : scenario,
+        turns: finalTurns,
+      };
+      const parsed = await fetchAIWithResilience<LiveReport>({
+        endpoint: "/api/live-report",
+        body: reportBody,
+        cacheNamespace: "live_report",
+        fallback: () => getOfflineLiveReport(finalTurns),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setReportError(data.error || "Could not generate report. Please try again.");
-      } else {
-        const parsed = data as LiveReport;
-        setReport(parsed);
-        onReportReady?.(parsed);
-      }
+      setReport(parsed);
+      onReportReady?.(parsed);
     } catch {
-      setReportError("Please check your internet and try again.");
+      const fb = getOfflineLiveReport(finalTurns);
+      setReport(fb);
+      onReportReady?.(fb);
     } finally {
       setReportLoading(false);
     }

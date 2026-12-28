@@ -3,6 +3,8 @@ import { Search, CheckCircle2, CalendarClock, Loader2 } from "lucide-react";
 import { ALL_DICTIONARY, DAILY_WORDS } from "../data/wordsData";
 import type { DailyWord, DictionaryEntry, UserProgress } from "../types";
 import { generateAIContent } from "../utils/aiGenerate";
+import { fetchAIWithResilience } from "../utils/aiClient";
+import { getOfflineDictionaryFallback } from "../data/offlineBank";
 import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AudioButtons } from "./AudioButtons";
 import { CameraTranslateView } from "./CameraTranslateView";
@@ -115,19 +117,16 @@ export function WordsView({
     setAiError(null);
     setAiResult(null);
     try {
-      const res = await fetch("/api/dictionary-lookup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: query.trim() }),
+      const data = await fetchAIWithResilience<DictionaryEntry>({
+        endpoint: "/api/dictionary-lookup",
+        body: { query: query.trim() },
+        cacheNamespace: "dict_lookup",
+        ttlMs: 1000 * 60 * 60 * 24 * 30,
+        fallback: () => getOfflineDictionaryFallback(query.trim()),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setAiError(data.error || "Zawn chhuah a theih loh. Bei leh rawh.");
-      } else {
-        setAiResult(data as DictionaryEntry);
-      }
+      setAiResult(data);
     } catch {
-      setAiError("Internet connection check la, bei leh rawh.");
+      setAiError("Word not found in offline list yet. Try again when online.");
     } finally {
       setAiLoading(false);
     }

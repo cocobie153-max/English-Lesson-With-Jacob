@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import type { CustomInterview } from "../types";
+import { fetchAIWithResilience } from "../utils/aiClient";
+import { getOfflineCustomInterviewFallback } from "../data/offlineBank";
 import { speakText } from "../utils/speech";
 import type { AvatarGender } from "./AvatarFace";
 import { AvatarPicker } from "./AvatarPicker";
@@ -140,20 +142,39 @@ export function CustomInterviewGenerator({
           : [],
       };
 
-      const res = await fetch("/api/generate-custom-interview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      const data = await fetchAIWithResilience<Record<string, unknown>>({
+        endpoint: "/api/generate-custom-interview",
+        body: payload,
+        cacheNamespace: "custom_interview",
+        cacheKeyData: {
+          interviewType: payload.interviewType,
+          jobRole: payload.jobRole,
+          organization: payload.organization,
+          topic: payload.topic,
+          difficulty: payload.difficulty,
+          durationMinutes: payload.durationMinutes,
+          personality: payload.personality,
+          documentText: payload.documentText.slice(0, 400),
+          hasImage: Boolean(payload.imageBase64),
+          avoidPrevious: Boolean(opts?.avoidPrevious),
+        },
+        bypassCache: Boolean(opts?.avoidPrevious || payload.imageBase64),
+        fallback: () =>
+          getOfflineCustomInterviewFallback({
+            interviewType: payload.interviewType,
+            jobRole: payload.jobRole,
+            organization: payload.organization,
+            topic: payload.topic,
+            difficulty: payload.difficulty,
+            durationMinutes: payload.durationMinutes,
+            personality: payload.personality,
+            previousQuestions: payload.previousQuestions,
+          }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Could not generate interview. Please try again.");
-        return;
-      }
 
       const generated: CustomInterview = {
         id: `ci-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title: data.title || `${payload.interviewType}`,
+        title: (typeof data.title === "string" && data.title) || `${payload.interviewType}`,
         interviewType: payload.interviewType,
         jobRole: payload.jobRole,
         organization: payload.organization,
@@ -161,17 +182,47 @@ export function CustomInterviewGenerator({
         difficulty: payload.difficulty,
         durationMinutes: payload.durationMinutes,
         personality: data.personality === "friendly" ? "friendly" : "formal",
-        interviewerRole: data.interviewerRole || "Interviewer",
-        greeting: data.greeting || "Good morning Jacob, please take your seat.",
-        summaryNote: data.summaryNote || "",
-        documentSummary: data.documentSummary || (src?.documentSummary ?? undefined),
-        questions: Array.isArray(data.questions) ? data.questions : [],
+        interviewerRole:
+          (typeof data.interviewerRole === "string" && data.interviewerRole) || "Interviewer",
+        greeting:
+          (typeof data.greeting === "string" && data.greeting) ||
+          "Good morning Jacob, please take your seat.",
+        summaryNote: typeof data.summaryNote === "string" ? data.summaryNote : "",
+        documentSummary:
+          (typeof data.documentSummary === "string" && data.documentSummary) ||
+          (src?.documentSummary ?? undefined),
+        questions: Array.isArray(data.questions) ? (data.questions as CustomInterview["questions"]) : [],
         createdAt: Date.now(),
       };
       setCurrent(generated);
       setOpenQIndex(0);
     } catch {
-      setErrorMsg("Network error. Please check your internet and try again.");
+      const fb = getOfflineCustomInterviewFallback({
+        interviewType: src ? src.interviewType : interviewType,
+        jobRole: src ? src.jobRole : jobRole,
+        organization: src ? src.organization : organization,
+        topic: src ? src.topic : topic,
+        difficulty: src ? src.difficulty : difficulty,
+        durationMinutes: src ? src.durationMinutes : durationMinutes,
+        personality: src ? src.personality : personality,
+      });
+      setCurrent({
+        id: `ci-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: fb.title,
+        interviewType: src ? src.interviewType : interviewType,
+        jobRole: src ? src.jobRole : jobRole,
+        organization: src ? src.organization : organization,
+        topic: src ? src.topic : topic,
+        difficulty: src ? src.difficulty : difficulty,
+        durationMinutes: src ? src.durationMinutes : durationMinutes,
+        personality: fb.personality === "friendly" ? "friendly" : "formal",
+        interviewerRole: fb.interviewerRole,
+        greeting: fb.greeting,
+        summaryNote: fb.summaryNote,
+        questions: fb.questions,
+        createdAt: Date.now(),
+      });
+      setOpenQIndex(0);
     } finally {
       setGenerating(false);
     }

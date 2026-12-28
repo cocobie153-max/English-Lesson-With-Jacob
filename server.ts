@@ -33,23 +33,123 @@ const liveAi = new GoogleGenAI({
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
 });
 
+// Automatic fallback chain for 24/7 reliability:
+// Tries gemini-2.5-flash -> gemini-2.5-flash-lite -> active gemini-helium -> gemini-3.5-flash-lite
+// (Avoids retiring gemini-2.0-flash which returns 404/unsupported errors in this runtime.)
+const MODEL_FALLBACK_CHAIN = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-helium",
+  "gemini-3.5-flash-lite",
+] as const;
+
+type FallbackModelName = (typeof MODEL_FALLBACK_CHAIN)[number];
+
+interface FallbackInteractionParams {
+  input: unknown;
+  system_instruction?: string;
+  response_format?: Record<string, unknown>;
+  thinking_level?: "minimal" | "low" | "medium" | "high";
+  store?: boolean;
+}
+
+// Per-process cooldown map so a rate-limited model is skipped briefly instead of adding latency
+const modelCooldownUntil = new Map<string, number>();
+
+function isRateLimitError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return msg.includes("RESOURCE_EXHAUSTED") || msg.includes("429") || msg.toLowerCase().includes("quota");
+}
+
+function buildGenerationConfig(
+  model: FallbackModelName,
+  thinkingLevel?: "minimal" | "low" | "medium" | "high"
+): Record<string, unknown> | undefined {
+  if (!thinkingLevel) return undefined;
+  // gemini-2.5-* models use legacy thinking budget and may reject thinking_level
+  if (model.startsWith("gemini-2.5-")) {
+    return undefined;
+  }
+  if (model === "gemini-3.5-flash-lite" && thinkingLevel === "low") {
+    return { thinking_level: "minimal" };
+  }
+  return { thinking_level: thinkingLevel };
+}
+
+async function createInteractionWithFallback(
+  ai: GoogleGenAI,
+  params: FallbackInteractionParams
+): Promise<{ interaction: { output_text?: string }; modelUsed: string }> {
+  const now = Date.now();
+  const candidates = MODEL_FALLBACK_CHAIN.filter(
+    (m) => (modelCooldownUntil.get(m) || 0) <= now
+  );
+  const orderedModels: readonly FallbackModelName[] =
+    candidates.length > 0 ? candidates : MODEL_FALLBACK_CHAIN;
+
+  let lastError: unknown = null;
+
+  for (const model of orderedModels) {
+    try {
+      const generationConfig = buildGenerationConfig(model, params.thinking_level);
+      const reqPayload: Record<string, unknown> = {
+        model,
+        store: params.store ?? false,
+        input: params.input,
+      };
+      if (params.system_instruction) {
+        reqPayload.system_instruction = params.system_instruction;
+      }
+      if (generationConfig) {
+        reqPayload.generation_config = generationConfig;
+      }
+      if (params.response_format) {
+        reqPayload.response_format = params.response_format;
+      }
+
+      const interaction = await ai.interactions.create(
+        reqPayload as unknown as Parameters<typeof ai.interactions.create>[0]
+      );
+      const text = (interaction as { output_text?: string }).output_text?.trim();
+      if (!text) {
+        throw new Error(`Empty output from ${model}`);
+      }
+      return {
+        interaction: interaction as { output_text?: string },
+        modelUsed: model,
+      };
+    } catch (err) {
+      lastError = err;
+      const reason = err instanceof Error ? err.message : String(err);
+      if (isRateLimitError(err)) {
+        modelCooldownUntil.set(model, Date.now() + 60_000);
+        console.warn(`[AI Fallback] ${model} hit 429/rate-limit; cooling down 60s and trying next model.`);
+      } else {
+        console.warn(`[AI Fallback] ${model} failed (${reason.slice(0, 140)}); trying next model.`);
+      }
+    }
+  }
+
+  throw lastError || new Error("All AI models in fallback chain failed.");
+}
+
 function mapGeminiError(error: unknown): { status: number; message: string } {
   const msg = error instanceof Error ? error.message : String(error);
   if (msg.includes("GEMINI_API_KEY is not configured") || msg.includes("API_KEY_INVALID")) {
     return {
       status: 503,
-      message: "AI hnathawhna API key a la inbuatsaih lo. Settings > Secrets ah API key check rawh.",
+      message: "AI key is not configured yet. Check Settings > Secrets.",
     };
   }
-  if (msg.includes("RESOURCE_EXHAUSTED") || msg.includes("429")) {
+  if (isRateLimitError(error)) {
     return {
       status: 429,
-      message: "Tunah AI hmang tam lutuk a, reilote nghak la bei leh rawh.",
+      message: "All AI models are temporarily busy. Please try again shortly.",
     };
   }
   return {
     status: 500,
-    message: "Internet emaw AI server lamah harsatna a awm. Bei leh rawh.",
+    message: "Temporary AI connection issue. Please try again.",
   };
 }
 
@@ -246,8 +346,7 @@ async function startServer() {
         ? `The learner is practicing the sentence pattern: "${pattern}". Check if they used it naturally too.`
         : "The learner is writing everyday English sentences.";
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are Jacob, a warm, encouraging English teacher for beginner Mizo speakers (Duhlian Mizo language spoken in Mizoram, India). " +
@@ -255,7 +354,7 @@ async function startServer() {
           "Keep corrections accurate, natural, and beginner-friendly. " +
           contextLine,
         input: `Check and correct this beginner learner's English text:\n"${rawText}"`,
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -288,6 +387,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "AI atangin chhanna a lo thleng lo. Bei leh rawh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -307,14 +407,13 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are a bilingual English-Mizo dictionary for beginner Mizo speakers in Mizoram. " +
           "The user may search in English OR in Mizo. Return the best matching simple English word, easy Mizo-friendly pronunciation, part of speech, accurate Mizo meaning, one simple English example sentence, and its natural Mizo translation.",
         input: `Define/translate this word or short phrase between English and Mizo: "${query}"`,
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -337,6 +436,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "AI atangin chhanna a lo thleng lo. Bei leh rawh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -351,15 +451,15 @@ async function startServer() {
       if (!text) return res.json({ mizo: "" });
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "Translate the given short English subtitle into simple, natural Mizo (Duhlian) language. Output ONLY the Mizo translation text, nothing else.",
         input: text.slice(0, 500),
-        generation_config: { thinking_level: "minimal" },
+        thinking_level: "minimal",
       });
 
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json({ mizo: interaction.output_text?.trim() || "" });
     } catch {
       return res.json({ mizo: "" });
@@ -383,8 +483,7 @@ async function startServer() {
         .join("\n");
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are Jacob, a kind English coach for Mizo speakers learning English. " +
@@ -396,7 +495,7 @@ async function startServer() {
           "Score grammar, pronunciation clarity (estimated from fluency/completeness), and confidence from 1 to 10. " +
           "Return up to 5 real mistakes, up to 5 strong/improved sentences, and up to 6 useful new words.",
         input: `Mode: ${mode} (${context})\n\nTranscript:\n${transcriptText}`,
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -457,6 +556,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "Report siam a theih loh. Bei leh rawh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -476,8 +576,7 @@ async function startServer() {
       const safeMime = allowedMimes.includes(mimeType) ? mimeType : "image/jpeg";
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are Jacob, a bilingual English-Mizo translator for beginner Mizo speakers in Mizoram. " +
@@ -489,7 +588,7 @@ async function startServer() {
           { type: "image", mime_type: safeMime, data: imageBase64 },
           { type: "text", text: "Extract the English text in this image, translate it into simple Mizo, and explain difficult words." },
         ],
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -522,6 +621,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "Thlalak chhiar a theih loh. Chianga la thla leh rawh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -541,8 +641,7 @@ async function startServer() {
       const safeMime = allowedMimes.includes(mimeType) ? mimeType : "image/jpeg";
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are a warm, encouraging interview coach helping a beginner Mizo student improve their interview body language. " +
@@ -552,7 +651,7 @@ async function startServer() {
           { type: "image", mime_type: safeMime, data: imageBase64 },
           { type: "text", text: "Assess this candidate's interview body language and explain improvements in simple Mizo." },
         ],
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -575,6 +674,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "Body language check a theih loh. Bei leh rawh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -594,8 +694,7 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are Jacob, a supportive English speaking coach for beginner Mizo speakers. " +
@@ -603,7 +702,7 @@ async function startServer() {
           "Give honest, encouraging scores (1 to 10) for overall, grammar, fluency, and vocabulary. " +
           "List specific mistakes found with corrected English and simple Mizo explanation, provide a clean improved version of their speech with Mizo meaning, and suggest up to 5 better vocabulary upgrades with Mizo meanings.",
         input: `Topic: ${topic}\nDuration spoken: ${Math.round(durationSeconds)} seconds\nLearner transcript:\n"${transcript.slice(0, 1800)}"`,
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -661,6 +760,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "Assessment siam a theih loh. Bei leh rawh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -692,8 +792,7 @@ async function startServer() {
       };
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are Jacob, a patient English writing teacher for beginner Mizo speakers (Duhlian Mizo). " +
@@ -701,7 +800,7 @@ async function startServer() {
           "Score the writing from 1 to 10. " +
           (modeInstructions[mode] || modeInstructions.sentence),
         input: `Mode: ${mode}\nLearner writing:\n"${text}"`,
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -737,6 +836,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "Check a theih loh. Bei leh rawh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -749,14 +849,13 @@ async function startServer() {
     try {
       const stats = req.body?.stats ?? {};
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction:
           "You are Jacob, a caring adaptive English teacher for a Mizo beginner. " +
           "Based on the learner's real practice statistics, write a short encouraging personalized message in simple Mizo, name their strongest area and weakest area, and suggest 2 focused actions today.",
         input: `Learner stats: ${JSON.stringify(stats).slice(0, 1200)}`,
-        generation_config: { thinking_level: "minimal" },
+        thinking_level: "minimal",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -776,6 +875,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "Adaptive plan siam a theih loh." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -865,12 +965,11 @@ async function startServer() {
           ]
         : promptText;
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction: systemInstruction,
         input: inputPayload,
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -921,6 +1020,7 @@ async function startServer() {
           ? "friendly"
           : "formal";
 
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json({
         ...parsed,
         personality: finalPersona,
@@ -1564,12 +1664,11 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+      const { interaction, modelUsed } = await createInteractionWithFallback(ai, {
         store: false,
         system_instruction: baseSystem,
         input: prompt,
-        generation_config: { thinking_level: "low" },
+        thinking_level: "low",
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -1581,6 +1680,7 @@ async function startServer() {
       if (!jsonText) {
         return res.status(502).json({ error: "Could not generate content. Please try again." });
       }
+      res.setHeader("X-AI-Model", modelUsed);
       return res.json(JSON.parse(jsonText));
     } catch (err) {
       const mapped = mapGeminiError(err);

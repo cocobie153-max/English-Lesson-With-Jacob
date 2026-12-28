@@ -3,6 +3,8 @@ import { Loader2, Mic, Square, RefreshCw, AlertCircle, Volume2 } from "lucide-re
 import { DAILY_SPEAKING_TOPICS } from "../data/examsAndMissionsData";
 import type { MistakeCategory, SpeakingChallengeResult } from "../types";
 import { generateAIContent, type GeneratedSpeakingItem } from "../utils/aiGenerate";
+import { fetchAIWithResilience } from "../utils/aiClient";
+import { getOfflineSpeakingAssessment } from "../data/offlineBank";
 import { speakText } from "../utils/speech";
 import { AIGeneratePanel } from "./AIGeneratePanel";
 import { AvatarFace } from "./AvatarFace";
@@ -176,34 +178,30 @@ export function SpeakingChallengeView({ onComplete }: SpeakingChallengeViewProps
     setError(null);
     try {
       const durationSeconds = Math.max(5, Math.min(60, Math.round((Date.now() - startTimeRef.current) / 1000) || 60));
-      const res = await fetch("/api/speaking-challenge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const parsed = await fetchAIWithResilience<SpeakingChallengeResult>({
+        endpoint: "/api/speaking-challenge",
+        body: {
           topic: topic.en,
           transcript: textToEval.trim(),
           durationSeconds,
-        }),
+        },
+        cacheNamespace: "speaking_challenge",
+        cacheKeyData: { topic: topic.en, transcript: textToEval.trim() },
+        fallback: () => getOfflineSpeakingAssessment(topic.en, textToEval.trim()),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Could not assess your answer. Please try again.");
-      } else {
-        const parsed = data as SpeakingChallengeResult;
-        setResult(parsed);
-        onComplete(
-          parsed.overallScore,
-          parsed.mistakes.map((m) => ({
-            category: "grammar" as MistakeCategory,
-            wrong: m.wrong,
-            right: m.right,
-            explainMz: m.mizoExplanation,
-            source: "1-Min Challenge",
-          }))
-        );
-      }
+      setResult(parsed);
+      onComplete(
+        parsed.overallScore,
+        parsed.mistakes.map((m) => ({
+          category: "grammar" as MistakeCategory,
+          wrong: m.wrong,
+          right: m.right,
+          explainMz: m.mizoExplanation,
+          source: "1-Min Challenge",
+        }))
+      );
     } catch {
-      setError("Please check your internet and try again.");
+      setError("Could not assess your answer right now. Please try again.");
     } finally {
       setLoading(false);
     }
