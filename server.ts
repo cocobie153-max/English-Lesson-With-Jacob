@@ -33,12 +33,9 @@ const liveAi = new GoogleGenAI({
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
 });
 
-// Automatic fallback chain for 24/7 reliability:
-// Tries gemini-2.5-flash -> gemini-2.5-flash-lite -> active gemini-helium -> gemini-3.5-flash-lite
-// (Avoids retiring gemini-2.0-flash which returns 404/unsupported errors in this runtime.)
+// Automatic fallback chain using active, supported models:
+// Tries gemini-helium first, then falls back to gemini-3.5-flash-lite on errors or 429 rate limits.
 const MODEL_FALLBACK_CHAIN = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
   "gemini-helium",
   "gemini-3.5-flash-lite",
 ] as const;
@@ -66,10 +63,6 @@ function buildGenerationConfig(
   thinkingLevel?: "minimal" | "low" | "medium" | "high"
 ): Record<string, unknown> | undefined {
   if (!thinkingLevel) return undefined;
-  // gemini-2.5-* models use legacy thinking budget and may reject thinking_level
-  if (model.startsWith("gemini-2.5-")) {
-    return undefined;
-  }
   if (model === "gemini-3.5-flash-lite" && thinkingLevel === "low") {
     return { thinking_level: "minimal" };
   }

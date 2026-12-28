@@ -32,7 +32,7 @@ export async function fetchAIWithResilience<T>(
     if (fb !== null && fb !== undefined) return fb;
   }
 
-  // 3. Call server endpoint (which runs gemini-2.5-flash -> gemini-2.5-flash-lite -> gemini-helium -> gemini-3.5-flash-lite)
+  // 3. Call server endpoint (which runs gemini-helium -> gemini-3.5-flash-lite fallback)
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 28_000);
 
