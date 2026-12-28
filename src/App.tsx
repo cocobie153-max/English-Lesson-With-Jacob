@@ -12,6 +12,7 @@ import { HomeView } from "./components/HomeView";
 import { InterviewView } from "./components/InterviewView";
 import { LevelTestModal } from "./components/LevelTestModal";
 import { SpeakView } from "./components/SpeakView";
+import { UnlockModal } from "./components/UnlockModal";
 import { WordsView } from "./components/WordsView";
 import { WritingStudioView } from "./components/WritingStudioView";
 import { GRAMMAR_LESSONS } from "./data/grammarData";
@@ -49,6 +50,7 @@ export default function App() {
   const [subTabKey, setSubTabKey] = useState(0);
   const [selectedLessonId, setSelectedLessonId] = useState<number | null>(null);
   const [showLevelTest, setShowLevelTest] = useState(false);
+  const [showUnlock, setShowUnlock] = useState(false);
   const [progress, setProgress] = useState<UserProgress>(() => loadProgress());
   const isOnline = useOnlineStatus();
 
@@ -346,6 +348,10 @@ export default function App() {
     setProgress((prev) => ({ ...prev, levelResult: result }));
   };
 
+  const handleUnlockLifetime = () => {
+    setProgress((prev) => ({ ...prev, lifetimeUnlocked: true }));
+  };
+
   const nextLessonId =
     GRAMMAR_LESSONS.find((l) => !progress.completedLessons.includes(l.id))?.id ?? 1;
 
@@ -416,6 +422,7 @@ export default function App() {
             onNavigate={handleNavigate}
             onOpenLesson={handleOpenLesson}
             onOpenLevelTest={() => setShowLevelTest(true)}
+            onOpenUnlock={() => setShowUnlock(true)}
             onUpdateReminder={handleUpdateReminder}
             onToggleMission={handleToggleMission}
           />
@@ -483,8 +490,15 @@ export default function App() {
       </main>
 
       {/* Subtle desktop footer */}
-      <footer className="hidden md:block border-t border-[#DFE4DE] py-6 text-center text-xs text-[#6C7B75]">
-        Jacob English · Learn English daily in 15 minutes with Mizo support · Live Voice enabled
+      <footer className="hidden md:flex items-center justify-center gap-4 border-t border-[#DFE4DE] py-6 text-xs text-[#6C7B75]">
+        <span>Jacob English · Learn English daily in 15 minutes with Mizo support · Live Voice enabled</span>
+        <button
+          type="button"
+          onClick={() => setShowUnlock(true)}
+          className="font-semibold text-[#1B5E4B] hover:underline cursor-pointer"
+        >
+          {progress.lifetimeUnlocked ? "Lifetime Unlocked" : "₹50 Lifetime Unlock"}
+        </button>
       </footer>
 
       {/* Mobile Bottom Navigation Bar */}
@@ -520,6 +534,14 @@ export default function App() {
           onClose={() => setShowLevelTest(false)}
           onComplete={handleCompleteLevelTest}
           onOpenLesson={handleOpenLesson}
+        />
+      )}
+
+      {showUnlock && (
+        <UnlockModal
+          isUnlocked={Boolean(progress.lifetimeUnlocked)}
+          onUnlock={handleUnlockLifetime}
+          onClose={() => setShowUnlock(false)}
         />
       )}
     </div>

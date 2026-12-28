@@ -34,6 +34,7 @@ interface HomeViewProps {
   onNavigate: (tab: AppTab, subTab?: string) => void;
   onOpenLesson: (lessonId: number) => void;
   onOpenLevelTest: () => void;
+  onOpenUnlock: () => void;
   onUpdateReminder: (enabled: boolean, time: string) => void;
   onToggleMission: (missionId: string) => void;
 }
@@ -45,6 +46,7 @@ export function HomeView({
   onNavigate,
   onOpenLesson,
   onOpenLevelTest,
+  onOpenUnlock,
   onUpdateReminder,
   onToggleMission,
 }: HomeViewProps) {
@@ -679,6 +681,35 @@ export function HomeView({
             <p className="text-xs text-[#2D5A4C] mt-1.5 leading-relaxed">
               Talk face-to-face with an AI friend or interviewer with live subtitles, Mizo help hints, and a score report.
             </p>
+          </button>
+
+          {/* Lifetime Unlock Card */}
+          <button
+            type="button"
+            onClick={onOpenUnlock}
+            className={`w-full text-left rounded-3xl p-5 border transition cursor-pointer ${
+              progress.lifetimeUnlocked
+                ? "bg-[#E8F2EE] border-[#CFE1D9] hover:border-[#1B5E4B]"
+                : "bg-white border-[#DFE4DE] hover:border-[#1B5E4B]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-[#14211D]">
+                  {progress.lifetimeUnlocked
+                    ? "Lifetime Full Access Active"
+                    : "₹50 Lifetime Full App Unlock"}
+                </p>
+                <p className="text-xs text-[#4E5D57] mt-1">
+                  {progress.lifetimeUnlocked
+                    ? "Permanently unlocked · WhatsApp support available"
+                    : "Pay via GPay or Cash · Enter Activation Code"}
+                </p>
+              </div>
+              <span className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-[#1B5E4B] text-white whitespace-nowrap shrink-0">
+                {progress.lifetimeUnlocked ? "Unlocked" : "Unlock"}
+              </span>
+            </div>
           </button>
         </div>
       </div>
